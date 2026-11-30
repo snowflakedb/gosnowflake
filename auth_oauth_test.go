@@ -740,7 +740,7 @@ func TestEligibleForDefaultClientCredentials(t *testing.T) {
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			result := test.oauthClient.eligibleForDefaultClientCredentials()
+			result := sfconfig.EligibleForDefaultOAuthClientCredentials(test.oauthClient.cfg)
 			if result != test.expected {
 				t.Errorf("expected %v, got %v", test.expected, result)
 			}

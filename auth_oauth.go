@@ -19,6 +19,8 @@ import (
 
 	"golang.org/x/oauth2"
 	"golang.org/x/oauth2/clientcredentials"
+
+	sfconfig "github.com/snowflakedb/gosnowflake/v2/internal/config"
 )
 
 const (
@@ -227,7 +229,7 @@ func (oauthClient *oauthClient) exchangeAccessToken(codeReq *http.Request, state
 
 func (oauthClient *oauthClient) buildAuthorizationCodeConfig(callbackPort int) *oauth2.Config {
 	clientID, clientSecret := oauthClient.cfg.OauthClientID, oauthClient.cfg.OauthClientSecret
-	if oauthClient.eligibleForDefaultClientCredentials() {
+	if sfconfig.EligibleForDefaultOAuthClientCredentials(oauthClient.cfg) {
 		clientID, clientSecret = localApplicationClientCredentials, localApplicationClientCredentials
 	}
 	oauthClient.logIfHTTPInUse(oauthClient.authorizationURL())
@@ -244,10 +246,6 @@ func (oauthClient *oauthClient) buildAuthorizationCodeConfig(callbackPort int) *
 		},
 	}
 }
-func (oauthClient *oauthClient) eligibleForDefaultClientCredentials() bool {
-	return oauthClient.cfg.EligibleForDefaultOAuthClientCredentials()
-}
-
 func (oauthClient *oauthClient) authorizationURL() string {
 	return cmp.Or(oauthClient.cfg.OauthAuthorizationURL, oauthClient.defaultAuthorizationURL())
 }
