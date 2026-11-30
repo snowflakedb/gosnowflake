@@ -892,7 +892,7 @@ func authRequiresClientIDAndSecret(cfg *Config) bool {
 	// client when no client ID or secret is configured and Snowflake is the
 	// identity provider. In that case empty credentials are valid, so
 	// validation must not reject them here.
-	return !cfg.EligibleForDefaultOAuthClientCredentials()
+	return !EligibleForDefaultOAuthClientCredentials(cfg)
 }
 
 // EligibleForDefaultOAuthClientCredentials reports whether the
@@ -900,15 +900,14 @@ func authRequiresClientIDAndSecret(cfg *Config) bool {
 // because no client ID/secret is configured and Snowflake is the identity
 // provider. This is the single predicate shared by validation
 // (authRequiresClientIDAndSecret) and authentication
-// (oauthClient.eligibleForDefaultClientCredentials in auth_oauth.go), so the
-// two can never drift apart. Callers must invoke it after Host has been
-// derived (see FillMissingConfigParameters): with Host still empty,
-// strings.Contains(url, "") is always true and a custom IdP URL would
-// wrongly look like a Snowflake one.
-func (c *Config) EligibleForDefaultOAuthClientCredentials() bool {
-	return c.OauthClientID == "" && c.OauthClientSecret == "" &&
-		(c.OauthAuthorizationURL == "" || strings.Contains(c.OauthAuthorizationURL, c.Host)) &&
-		(c.OauthTokenRequestURL == "" || strings.Contains(c.OauthTokenRequestURL, c.Host))
+// (buildAuthorizationCodeConfig in auth_oauth.go). Callers must invoke it
+// after Host has been derived (see FillMissingConfigParameters): with Host
+// still empty, strings.Contains(url, "") is always true and a custom IdP URL
+// would wrongly look like a Snowflake one.
+func EligibleForDefaultOAuthClientCredentials(cfg *Config) bool {
+	return cfg.OauthClientID == "" && cfg.OauthClientSecret == "" &&
+		(cfg.OauthAuthorizationURL == "" || strings.Contains(cfg.OauthAuthorizationURL, cfg.Host)) &&
+		(cfg.OauthTokenRequestURL == "" || strings.Contains(cfg.OauthTokenRequestURL, cfg.Host))
 }
 
 // transformAccountToHost transforms account to host
