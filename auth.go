@@ -425,7 +425,7 @@ func createRequestBody(sc *snowflakeConn, sessionParameters map[string]any,
 	requestMain := authRequestData{
 		ClientAppID:       clientType,
 		ClientAppVersion:  SnowflakeGoDriverVersion,
-		AccountName:       sc.cfg.Account,
+		AccountName:       sfconfig.AccountWithoutRegion(sc.cfg.Account),
 		SessionParameters: sessionParameters,
 		ClientEnvironment: clientEnvironment,
 		SpcsToken:         spcs.GetToken(sc.ctx),
