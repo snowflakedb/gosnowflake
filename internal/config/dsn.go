@@ -1483,6 +1483,13 @@ func ExtractAccountName(rawAccount string) string {
 	return strings.ToUpper(rawAccount)
 }
 
+// AccountWithoutRegion returns the account name without the region suffix, as ParseDSN
+// stores it, for an account written as "account.region".
+func AccountWithoutRegion(account string) string {
+	name, _, _ := strings.Cut(account, ".")
+	return name
+}
+
 func urlDecodeIfNeeded(param string) (decodedParam string) {
 	unescaped, err := url.QueryUnescape(param)
 	if err != nil {

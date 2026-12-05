@@ -2880,3 +2880,15 @@ func TestIsSnowflakeHost(t *testing.T) {
 		})
 	}
 }
+
+func TestAccountWithoutRegion(t *testing.T) {
+	for account, want := range map[string]string{
+		"my-org":              "my-org",
+		"my_org":              "my_org",
+		"my-org.eu-central-1": "my-org",
+		"acct.us-east-1.aws":  "acct",
+		"":                    "",
+	} {
+		assertEqualE(t, AccountWithoutRegion(account), want, account)
+	}
+}
