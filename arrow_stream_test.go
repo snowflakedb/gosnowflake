@@ -381,11 +381,11 @@ func TestArrowStreamBatchGetStreamRequestsGzip(t *testing.T) {
 // with an empty final deflate block and the gzip trailer. Decoders hand out all
 // of the Arrow data without reading that tail, and an Arrow reader stops at the
 // end-of-stream marker, so the tail is still unread when the consumer closes
-// the stream. The server sends the tail after a delay, as when it lands in a
+// the stream. The server sends the tail after tailDelay, as when it lands in a
 // separate network read; the connection only goes back to the keep-alive pool
 // if Close reads it. The returned counter reports how many TCP connections the
 // server accepted.
-func newTailDelayingChunkServer(t *testing.T) (*httptest.Server, *atomic.Int32) {
+func newTailDelayingChunkServer(t *testing.T, tailDelay time.Duration) (*httptest.Server, *atomic.Int32) {
 	t.Helper()
 	var buf bytes.Buffer
 	zw := gzip.NewWriter(&buf)
@@ -397,13 +397,16 @@ func newTailDelayingChunkServer(t *testing.T) (*httptest.Server, *atomic.Int32) 
 	payload := buf.Bytes()
 
 	var newConns atomic.Int32
+	stop := make(chan struct{})
 	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Length", strconv.Itoa(len(payload)))
 		_, _ = w.Write(payload[:tailStart])
 		w.(http.Flusher).Flush()
 		select {
-		case <-time.After(50 * time.Millisecond):
+		case <-time.After(tailDelay):
 		case <-r.Context().Done():
+			return
+		case <-stop:
 			return
 		}
 		_, _ = w.Write(payload[tailStart:])
@@ -414,7 +417,9 @@ func newTailDelayingChunkServer(t *testing.T) (*httptest.Server, *atomic.Int32) 
 		}
 	}
 	srv.Start()
+	// Cleanups run last-in first-out: release stalled handlers, then close.
 	t.Cleanup(srv.Close)
+	t.Cleanup(func() { close(stop) })
 	return srv, &newConns
 }
 
@@ -432,38 +437,81 @@ func httpChunkGetter(srv *httptest.Server) func(context.Context, *snowflakeConn,
 	}
 }
 
-func TestChunkDownloadsReuseConnection(t *testing.T) {
-	const downloads = 3
-
-	t.Run("ArrowStreamBatch", func(t *testing.T) {
-		srv, newConns := newTailDelayingChunkServer(t)
-		batch := newTestArrowStreamBatch(httpChunkGetter(srv))
-		for range downloads {
-			assertNilF(t, batch.Reset())
-			stream, err := batch.GetStream(context.Background())
-			assertNilF(t, err, "GetStream should succeed")
-			rdr, err := ipc.NewReader(stream)
-			assertNilF(t, err, "creating IPC reader should succeed")
-			for rdr.Next() {
+// chunkDownloadPaths download the chunk served by srv through each download
+// path, reading it to the Arrow end-of-stream marker and closing it. Each
+// returned function downloads the chunk once per call.
+var chunkDownloadPaths = []struct {
+	name string
+	new  func(srv *httptest.Server) func() error
+}{
+	{
+		name: "ArrowStreamBatch",
+		new: func(srv *httptest.Server) func() error {
+			batch := newTestArrowStreamBatch(httpChunkGetter(srv))
+			return func() error {
+				if err := batch.Reset(); err != nil {
+					return err
+				}
+				stream, err := batch.GetStream(context.Background())
+				if err != nil {
+					return err
+				}
+				rdr, err := ipc.NewReader(stream)
+				if err != nil {
+					return errors.Join(err, stream.Close())
+				}
+				for rdr.Next() {
+				}
+				err = rdr.Err()
+				rdr.Release()
+				return errors.Join(err, stream.Close())
 			}
-			assertNilF(t, rdr.Err(), "reading the IPC stream should succeed")
-			rdr.Release()
-			assertNilF(t, stream.Close(), "closing the stream should succeed")
-		}
-		assertEqualE(t, newConns.Load(), int32(1), "sequential chunk downloads should reuse one connection")
-	})
+		},
+	},
+	{
+		name: "downloadChunkHelper",
+		new: func(srv *httptest.Server) func() error {
+			ctx := ia.EnableArrowBatches(context.Background())
+			scd := newCancelableTestChunkDownloader(ctx, nil)
+			scd.FuncGet = httpChunkGetter(srv)
+			scd.QueryResultFormat = "arrow"
+			scd.pool = memory.DefaultAllocator
+			scd.rawBatches = []*rawArrowBatchData{{}}
+			return func() error {
+				return downloadChunkHelper(ctx, scd, 0)
+			}
+		},
+	},
+}
 
-	t.Run("downloadChunkHelper", func(t *testing.T) {
-		srv, newConns := newTailDelayingChunkServer(t)
-		ctx := ia.EnableArrowBatches(context.Background())
-		scd := newCancelableTestChunkDownloader(ctx, nil)
-		scd.FuncGet = httpChunkGetter(srv)
-		scd.QueryResultFormat = "arrow"
-		scd.pool = memory.DefaultAllocator
-		scd.rawBatches = []*rawArrowBatchData{{}}
-		for range downloads {
-			assertNilF(t, downloadChunkHelper(ctx, scd, 0), "chunk download should succeed")
-		}
-		assertEqualE(t, newConns.Load(), int32(1), "sequential chunk downloads should reuse one connection")
-	})
+func TestChunkDownloadsReuseConnection(t *testing.T) {
+	for _, path := range chunkDownloadPaths {
+		t.Run(path.name, func(t *testing.T) {
+			srv, newConns := newTailDelayingChunkServer(t, 50*time.Millisecond)
+			download := path.new(srv)
+			for range 3 {
+				assertNilF(t, download(), "chunk download should succeed")
+			}
+			assertEqualE(t, newConns.Load(), int32(1), "sequential chunk downloads should reuse one connection")
+		})
+	}
+}
+
+func TestChunkDownloadCloseDoesNotWaitForStalledTail(t *testing.T) {
+	for _, path := range chunkDownloadPaths {
+		t.Run(path.name, func(t *testing.T) {
+			srv, _ := newTailDelayingChunkServer(t, time.Hour)
+			download := path.new(srv)
+			errCh := make(chan error, 1)
+			go func() {
+				errCh <- download()
+			}()
+			select {
+			case err := <-errCh:
+				assertNilF(t, err, "chunk download should succeed without the tail")
+			case <-time.After(maxChunkBodyDrainDuration + 5*time.Second):
+				t.Fatal("closing a chunk whose tail never arrives should not wait for it")
+			}
+		})
+	}
 }

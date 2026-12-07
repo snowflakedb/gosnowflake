@@ -124,21 +124,30 @@ func (w *streamWrapReader) Close() error {
 	return errors.Join(readerErr, drainAndClose(w.wrapped))
 }
 
-// maxChunkBodyDrainBytes bounds how much of a chunk response body is
-// discarded on close. Arrow IPC readers stop at the end-of-stream marker, so
-// the end of the compressed stream, such as the gzip trailer, can still be
-// unread when the stream is closed. net/http only returns a connection to the
-// keep-alive pool once the body has been read to EOF; closing it earlier tears
-// the connection down and the next chunk pays for a new TCP and TLS handshake.
-// Leftovers larger than this mean the stream was abandoned, and dropping the
-// connection is cheaper than downloading the rest of the chunk.
-const maxChunkBodyDrainBytes = 64 << 10
+// Arrow IPC readers stop at the end-of-stream marker, so the end of the
+// compressed stream, such as the gzip trailer, can still be unread when a chunk
+// stream is closed. net/http only returns a connection to the keep-alive pool
+// once the body has been read to EOF; closing it earlier tears the connection
+// down and the next chunk pays for a new TCP and TLS handshake. Closing a chunk
+// body therefore drains it first, within these bounds. More data than
+// maxChunkBodyDrainBytes means the stream was abandoned, and dropping the
+// connection is cheaper than downloading the rest of the chunk. A tail that
+// takes longer than maxChunkBodyDrainDuration to arrive means the server
+// stopped sending, and waiting for it would stall the close until the HTTP
+// client timeout.
+const (
+	maxChunkBodyDrainBytes    = 64 << 10
+	maxChunkBodyDrainDuration = 500 * time.Millisecond
+)
 
-// drainAndClose reads up to maxChunkBodyDrainBytes of what remains in body so
-// its connection can be reused, then closes it. Read errors are ignored: a
-// failed drain only costs the connection.
+// drainAndClose reads what remains in body, within maxChunkBodyDrainBytes and
+// maxChunkBodyDrainDuration, so its connection can be reused, then closes it.
+// Read errors are ignored: a failed drain only costs the connection.
 func drainAndClose(body io.ReadCloser) error {
+	// Closing the body unblocks a drain stuck on a stalled connection.
+	timer := time.AfterFunc(maxChunkBodyDrainDuration, func() { _ = body.Close() })
 	_, _ = io.Copy(io.Discard, io.LimitReader(body, maxChunkBodyDrainBytes))
+	timer.Stop()
 	return body.Close()
 }
 
