@@ -258,6 +258,8 @@ Alternatively, use OpenWithConfig() function to create a database handle with th
 
     When workloadIdentityProvider=GCP or AWS, workloadIdentityImpersonationPath can be optionally set to customize impersonation path. This is a comma separated list. For GCP the last parameter is a target service account and the rest are chained delegation. For AWS this is the list of role ARNs to assume.
 
+    When workloadIdentityProvider=AWS, workloadIdentityAwsUseOutboundToken (Config.WorkloadIdentityAwsUseOutboundToken) can be optionally set to true to obtain the attestation as a signed JWT from the STS GetWebIdentityToken API instead of the default signed GetCallerIdentity request. The default is false. Snowflake recommends the JWT-based method. It requires outbound identity federation to be enabled on the AWS account, permission for the IAM role to call sts:GetWebIdentityToken, and an ISSUER configured on the Snowflake user; enabling it for a user without an ISSUER makes authentication fail. Set the option after the ISSUER is configured and remove it before removing the ISSUER. For upgrade and revert steps, refer to: https://docs.snowflake.com/en/user-guide/workload-identity-federation#label-wif-aws-upgrade-jwt
+
     When workloadIdentityProvider=AWS, workloadIdentityHost can be optionally set to override the STS host, for endpoints that cannot be derived from the region. Accepts either a bare host (e.g., sts.example.com) or a full URL (e.g., https://sts.example.com); the default is the regional STS endpoint. The value must be an STS endpoint for the region the workload runs in: the SigV4 signing region is taken from the environment (e.g. AWS_REGION) and is not overridden, so an endpoint belonging to a different region is rejected. Note which side reaches the host - by default Snowflake calls it when replaying the attestation, whereas with workloadIdentityAwsUseOutboundToken the driver calls it directly, so a privately routed endpoint (such as an interface VPC endpoint) also requires that option. When workloadIdentityHost is set, FIPS and dualstack endpoint preferences no longer apply to STS.
 
     For more details, refer to the usage guide: https://docs.snowflake.com/en/user-guide/workload-identity-federation
@@ -1199,6 +1201,21 @@ or using a Config structure with following ExternalBrowserTimeout specified:
 	config := &Config{
 		ExternalBrowserTimeout: 240 * time.Second, // Requires time.Duration
 	}
+
+# Token cache
+
+When MFA token caching, external browser ID token caching, or OAuth token caching is enabled, the driver stores tokens
+in the macOS Keychain or the Windows Credential Manager under the service "snowflake_credential_cache",
+and in the credential_cache_v2.json file on Linux.
+
+On macOS, a Keychain entry trusts the application that created it, so that application reads it without a prompt.
+macOS identifies an application that is not Developer ID signed by its exact build. After such an application is rebuilt
+or upgraded, macOS asks again before it can read the entries, and the new build cannot delete entries created by the old one.
+Developer ID signed applications keep the same identity across builds.
+
+Entries created by earlier driver versions trust no application, so every read prompts, even after "Always Allow".
+A Keychain entry keeps the access list it was created with, so remove the "snowflake_credential_cache" entries
+in Keychain Access once after upgrading; the driver creates new entries on the next login.
 
 # Executing Multiple Statements in One Call
 
