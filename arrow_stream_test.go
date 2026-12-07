@@ -6,12 +6,18 @@ import (
 	"context"
 	"errors"
 	"io"
+	"net"
 	"net/http"
+	"net/http/httptest"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/apache/arrow-go/v18/arrow/ipc"
+	"github.com/apache/arrow-go/v18/arrow/memory"
+	ia "github.com/snowflakedb/gosnowflake/v2/internal/arrow"
 	"github.com/snowflakedb/gosnowflake/v2/internal/query"
 )
 
@@ -368,4 +374,96 @@ func TestArrowStreamBatchGetStreamRequestsGzip(t *testing.T) {
 	assertNilF(t, err)
 	assertEqualE(t, gotHeaders["Accept-Encoding"], "gzip")
 	assertEqualE(t, string(data), "chunk")
+}
+
+// newTailDelayingChunkServer serves a gzip-compressed Arrow IPC stream whose
+// data is sync-flushed before the gzip writer is closed, so the stream ends
+// with an empty final deflate block and the gzip trailer. Decoders hand out all
+// of the Arrow data without reading that tail, and an Arrow reader stops at the
+// end-of-stream marker, so the tail is still unread when the consumer closes
+// the stream. The server sends the tail after a delay, as when it lands in a
+// separate network read; the connection only goes back to the keep-alive pool
+// if Close reads it. The returned counter reports how many TCP connections the
+// server accepted.
+func newTailDelayingChunkServer(t *testing.T) (*httptest.Server, *atomic.Int32) {
+	t.Helper()
+	var buf bytes.Buffer
+	zw := gzip.NewWriter(&buf)
+	_, err := zw.Write(buildArrowChunkBytes(t))
+	assertNilF(t, err)
+	assertNilF(t, zw.Flush())
+	tailStart := buf.Len()
+	assertNilF(t, zw.Close())
+	payload := buf.Bytes()
+
+	var newConns atomic.Int32
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Length", strconv.Itoa(len(payload)))
+		_, _ = w.Write(payload[:tailStart])
+		w.(http.Flusher).Flush()
+		select {
+		case <-time.After(50 * time.Millisecond):
+		case <-r.Context().Done():
+			return
+		}
+		_, _ = w.Write(payload[tailStart:])
+	}))
+	srv.Config.ConnState = func(_ net.Conn, state http.ConnState) {
+		if state == http.StateNew {
+			newConns.Add(1)
+		}
+	}
+	srv.Start()
+	t.Cleanup(srv.Close)
+	return srv, &newConns
+}
+
+func httpChunkGetter(srv *httptest.Server) func(context.Context, *snowflakeConn, string, map[string]string, time.Duration) (*http.Response, error) {
+	client := srv.Client()
+	return func(ctx context.Context, _ *snowflakeConn, _ string, headers map[string]string, _ time.Duration) (*http.Response, error) {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL, nil)
+		if err != nil {
+			return nil, err
+		}
+		for k, v := range headers {
+			req.Header.Set(k, v)
+		}
+		return client.Do(req)
+	}
+}
+
+func TestChunkDownloadsReuseConnection(t *testing.T) {
+	const downloads = 3
+
+	t.Run("ArrowStreamBatch", func(t *testing.T) {
+		srv, newConns := newTailDelayingChunkServer(t)
+		batch := newTestArrowStreamBatch(httpChunkGetter(srv))
+		for range downloads {
+			assertNilF(t, batch.Reset())
+			stream, err := batch.GetStream(context.Background())
+			assertNilF(t, err, "GetStream should succeed")
+			rdr, err := ipc.NewReader(stream)
+			assertNilF(t, err, "creating IPC reader should succeed")
+			for rdr.Next() {
+			}
+			assertNilF(t, rdr.Err(), "reading the IPC stream should succeed")
+			rdr.Release()
+			assertNilF(t, stream.Close(), "closing the stream should succeed")
+		}
+		assertEqualE(t, newConns.Load(), int32(1), "sequential chunk downloads should reuse one connection")
+	})
+
+	t.Run("downloadChunkHelper", func(t *testing.T) {
+		srv, newConns := newTailDelayingChunkServer(t)
+		ctx := ia.EnableArrowBatches(context.Background())
+		scd := newCancelableTestChunkDownloader(ctx, nil)
+		scd.FuncGet = httpChunkGetter(srv)
+		scd.QueryResultFormat = "arrow"
+		scd.pool = memory.DefaultAllocator
+		scd.rawBatches = []*rawArrowBatchData{{}}
+		for range downloads {
+			assertNilF(t, downloadChunkHelper(ctx, scd, 0), "chunk download should succeed")
+		}
+		assertEqualE(t, newConns.Load(), int32(1), "sequential chunk downloads should reuse one connection")
+	})
 }

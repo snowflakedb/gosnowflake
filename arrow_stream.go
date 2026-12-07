@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -116,12 +117,29 @@ type streamWrapReader struct {
 }
 
 func (w *streamWrapReader) Close() error {
+	var readerErr error
 	if cl, ok := w.Reader.(io.ReadCloser); ok {
-		if err := cl.Close(); err != nil {
-			return err
-		}
+		readerErr = cl.Close()
 	}
-	return w.wrapped.Close()
+	return errors.Join(readerErr, drainAndClose(w.wrapped))
+}
+
+// maxChunkBodyDrainBytes bounds how much of a chunk response body is
+// discarded on close. Arrow IPC readers stop at the end-of-stream marker, so
+// the end of the compressed stream, such as the gzip trailer, can still be
+// unread when the stream is closed. net/http only returns a connection to the
+// keep-alive pool once the body has been read to EOF; closing it earlier tears
+// the connection down and the next chunk pays for a new TCP and TLS handshake.
+// Leftovers larger than this mean the stream was abandoned, and dropping the
+// connection is cheaper than downloading the rest of the chunk.
+const maxChunkBodyDrainBytes = 64 << 10
+
+// drainAndClose reads up to maxChunkBodyDrainBytes of what remains in body so
+// its connection can be reused, then closes it. Read errors are ignored: a
+// failed drain only costs the connection.
+func drainAndClose(body io.ReadCloser) error {
+	_, _ = io.Copy(io.Discard, io.LimitReader(body, maxChunkBodyDrainBytes))
+	return body.Close()
 }
 
 // interrupt closes the raw response body directly. This bypasses gzip.Reader
