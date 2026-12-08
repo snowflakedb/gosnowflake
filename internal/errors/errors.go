@@ -282,6 +282,7 @@ const (
 	ErrMsgFileNotExists                      = "file does not exist: %v"
 	ErrMsgFailToReadDataFromBuffer           = "failed to read data from buffer. err: %v"
 	ErrMsgInvalidStageFs                     = "destination location type is not valid: %v"
+	ErrMsgLocalFSStageDisabled               = "LOCAL_FS stages are disabled. Set the %v environment variable to true to allow them"
 	ErrMsgInternalNotMatchEncryptMaterial    = "number of downloading files doesn't match the encryption materials. files=%v, encmat=%v"
 	ErrMsgFailedToConvertToS3Client          = "failed to convert interface to s3 client"
 	ErrMsgNoResultIDs                        = "no result IDs returned with the multi-statement query"

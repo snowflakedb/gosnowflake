@@ -73,26 +73,33 @@ func TestUploadStreamRejectsEmptyArgs(t *testing.T) {
 }
 
 func TestUploadStreamLocalFSDoesNotRead(t *testing.T) {
-	sc := &snowflakeConn{cfg: &Config{}}
-	data := &execResponse{Data: execResponseData{
-		Command:      string(uploadCommand),
-		SrcLocations: []string{"/tmp/gosnowflake-upload-stream-missing"},
-		StageInfo:    execResponseStageInfo{LocationType: "LOCAL_FS"},
-	}}
-	src := &readFlagReader{}
-	err := sc.uploadStreamFromResponse(
-		context.Background(),
-		data,
-		"PUT "+uploadStreamDummyPutPath+" @~ overwrite=true",
-		"a.txt",
-		src,
-		UploadStreamConfig{},
-	)
-	assertNotNilF(t, err)
-	var se *SnowflakeError
-	assertErrorsAsF(t, err, &se)
-	assertEqualF(t, se.Number, ErrUploadStreamLocalFS)
-	assertFalseF(t, src.read, "local stage must be rejected before the source is read")
+	// UploadStream rejects LOCAL_FS with its own code whether or not PUT/GET allow the stage type.
+	for _, value := range []string{"", "true"} {
+		t.Run("env="+value, func(t *testing.T) {
+			envOverride := overrideEnv(enableLocalFsStageEnv, value)
+			defer envOverride.rollback()
+			sc := &snowflakeConn{cfg: &Config{}}
+			data := &execResponse{Data: execResponseData{
+				Command:      string(uploadCommand),
+				SrcLocations: []string{"/tmp/gosnowflake-upload-stream-missing"},
+				StageInfo:    execResponseStageInfo{LocationType: "LOCAL_FS"},
+			}}
+			src := &readFlagReader{}
+			err := sc.uploadStreamFromResponse(
+				context.Background(),
+				data,
+				"PUT "+uploadStreamDummyPutPath+" @~ overwrite=true",
+				"a.txt",
+				src,
+				UploadStreamConfig{},
+			)
+			assertNotNilF(t, err)
+			var se *SnowflakeError
+			assertErrorsAsF(t, err, &se)
+			assertEqualF(t, se.Number, ErrUploadStreamLocalFS)
+			assertFalseF(t, src.read, "local stage must be rejected before the source is read")
+		})
+	}
 }
 
 func TestSpoolStrategiesMatch(t *testing.T) {

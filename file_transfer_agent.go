@@ -57,6 +57,11 @@ const (
 	local       cloudType = "LOCAL_FS"
 )
 
+// enableLocalFsStageEnv must be set to "true" in the process environment for PUT/GET to
+// accept a LOCAL_FS stage, a stage type used for testing. There is no DSN or Config
+// parameter for it.
+const enableLocalFsStageEnv = "SNOWFLAKE_ENABLE_LOCAL_FS_STAGE"
+
 type resultStatus int
 
 const (
@@ -311,6 +316,18 @@ func (sfa *snowflakeFileTransferAgent) parseCommand() error {
 	}
 	sfa.overwrite = sfa.data.Overwrite
 	sfa.stageLocationType = cloudType(strings.ToUpper(sfa.data.StageInfo.LocationType))
+	// UploadStream and DownloadStream reject every LOCAL_FS stage themselves, right after
+	// this call and before touching any local path, so they keep their own error codes.
+	isStream := sfa.streamUpload || sfa.streamDownload
+	if sfa.stageLocationType == local && !isStream && !strings.EqualFold(os.Getenv(enableLocalFsStageEnv), "true") {
+		return exceptionTelemetry(&SnowflakeError{
+			Number:      ErrInvalidStageFs,
+			SQLState:    sfa.data.SQLState,
+			QueryID:     sfa.data.QueryID,
+			Message:     sferrors.ErrMsgLocalFSStageDisabled,
+			MessageArgs: []any{enableLocalFsStageEnv},
+		}, sfa.sc)
+	}
 	sfa.stageInfo = &sfa.data.StageInfo
 	sfa.presignedURLs = make([]string, 0)
 	if len(sfa.data.PresignedURLs) != 0 {

@@ -834,6 +834,7 @@ func TestUploadWhenErrorWithResultIsReturned(t *testing.T) {
 	if isWindows {
 		t.Skip("permission model is different")
 	}
+	t.Setenv(enableLocalFsStageEnv, "true")
 	var err error
 
 	dir, err := os.Getwd()

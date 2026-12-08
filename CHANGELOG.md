@@ -9,6 +9,7 @@ Bug fixes:
 - Fixed repeated macOS Keychain prompts for cached tokens: new entries now trust the application that created them instead of trusting no application. Existing entries keep their old access list until deleted, so remove the `snowflake_credential_cache` entries in Keychain Access once after upgrading. Applications that are not Developer ID signed are still prompted after each rebuild or upgrade, because macOS identifies them by their exact build (snowflakedb/gosnowflake#63).
 
 Internal changes:
+- Added the `SNOWFLAKE_ENABLE_LOCAL_FS_STAGE` environment variable for tests that use a `LOCAL_FS` stage. `PUT` and `GET` with a `LOCAL_FS` stage now require it to be set to `true`. S3, Azure, and GCS stages are not affected (snowflakedb/gosnowflake#66).
 - Increased the number of idle connections to satisfy parallel chunk download (snowflakedb/gosnowflake#50).
 - Reduced result chunk decompression CPU by requesting gzip explicitly and decoding it with `klauspost/compress` (snowflakedb/gosnowflake#56).
 - Bumped a few libraries to fix vulnerabilities (snowflakedb/gosnowflake#64):

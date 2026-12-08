@@ -162,22 +162,29 @@ func TestOwnedReadCloserCloseIsIdempotentAndCancels(t *testing.T) {
 }
 
 func TestOpenDownloadStreamLocalFS(t *testing.T) {
-	sfa := &snowflakeFileTransferAgent{
-		ctx:                    context.Background(),
-		streamDownload:         true,
-		streamDownloadFileName: "f.txt",
-		data: &execResponseData{
-			Command:      string(downloadCommand),
-			SrcLocations: []string{"f.txt"},
-			StageInfo:    execResponseStageInfo{LocationType: "LOCAL_FS"},
-		},
-		sc: &snowflakeConn{cfg: &Config{}},
+	// DownloadStream rejects LOCAL_FS with its own code whether or not PUT/GET allow the stage type.
+	for _, value := range []string{"", "true"} {
+		t.Run("env="+value, func(t *testing.T) {
+			envOverride := overrideEnv(enableLocalFsStageEnv, value)
+			defer envOverride.rollback()
+			sfa := &snowflakeFileTransferAgent{
+				ctx:                    context.Background(),
+				streamDownload:         true,
+				streamDownloadFileName: "f.txt",
+				data: &execResponseData{
+					Command:      string(downloadCommand),
+					SrcLocations: []string{"f.txt"},
+					StageInfo:    execResponseStageInfo{LocationType: "LOCAL_FS"},
+				},
+				sc: &snowflakeConn{cfg: &Config{}},
+			}
+			_, err := sfa.openDownloadStream(context.Background(), "f.txt")
+			assertNotNilF(t, err)
+			var se *SnowflakeError
+			assertErrorsAsF(t, err, &se)
+			assertEqualF(t, se.Number, ErrDownloadStreamLocalFS)
+		})
 	}
-	_, err := sfa.openDownloadStream(context.Background(), "f.txt")
-	assertNotNilF(t, err)
-	var se *SnowflakeError
-	assertErrorsAsF(t, err, &se)
-	assertEqualF(t, se.Number, ErrDownloadStreamLocalFS)
 }
 
 func TestWrapGzipDownloadStreamInvalidHeader(t *testing.T) {
