@@ -181,8 +181,7 @@ func (g *gzipReadCloser) Close() error {
 }
 
 func buildDownloadStreamGetSQL(stageName, sourceFileName string) string {
-	ref := quoteStageRefIfNeeded(buildStageFileRef(stageName, sourceFileName))
-	return "GET " + ref + " " + downloadStreamDummyGetPath
+	return "GET " + stageRefSQL(stageName, "/"+strings.TrimPrefix(sourceFileName, "/")) + " " + downloadStreamDummyGetPath
 }
 
 // embeddedStageURLPrefix marks embedded (versioned) stages, such as Workspaces,
@@ -210,17 +209,19 @@ func normalizeStageNameForRef(stageName string) string {
 	return normalized
 }
 
-func buildStageFileRef(stageName, fileName string) string {
-	fileName = strings.TrimPrefix(fileName, "/")
-	return normalizeStageNameForRef(stageName) + "/" + fileName
-}
-
 func isSingleQuotedStageRef(stageRef string) bool {
 	if len(stageRef) < 2 || !strings.HasPrefix(stageRef, "'") || !strings.HasSuffix(stageRef, "'") {
 		return false
 	}
 	inner := stageRef[1 : len(stageRef)-1]
 	for i := 0; i < len(inner); i++ {
+		if inner[i] == '\\' {
+			if i+1 == len(inner) {
+				return false
+			}
+			i++
+			continue
+		}
 		if inner[i] == '\'' {
 			if i+1 < len(inner) && inner[i+1] == '\'' {
 				i++
@@ -264,7 +265,35 @@ func quoteStageRefIfNeeded(stageRef string) string {
 	if !needsStageQuoting(stageRef) {
 		return stageRef
 	}
-	return "'" + strings.ReplaceAll(stageRef, "'", "''") + "'"
+	return quoteSQLStringLiteral(stageRef)
+}
+
+// quoteSQLStringLiteral wraps s in single quotes. A backslash starts an escape
+// sequence inside a Snowflake string literal, so it is doubled along with '.
+func quoteSQLStringLiteral(s string) string {
+	return "'" + escapeSQLStringContent(s) + "'"
+}
+
+func escapeSQLStringContent(s string) string {
+	return strings.ReplaceAll(strings.ReplaceAll(s, `\`, `\\`), "'", "''")
+}
+
+// stageRefSQL renders the stage plus a raw suffix as a PUT/GET target. A stage
+// the caller already single-quoted is SQL, as in JDBC, so its body is kept
+// verbatim and only the suffix is escaped.
+func stageRefSQL(stageName, suffix string) string {
+	ref := normalizeStageNameForRef(stageName) + suffix
+	if !isSingleQuotedStageRef(stageName) {
+		return quoteStageRefIfNeeded(ref)
+	}
+	if !needsStageQuoting(ref) {
+		return ref
+	}
+	body := stageName[1 : len(stageName)-1]
+	if !isEmbeddedStageRef(body) && !strings.HasPrefix(body, "@") {
+		body = "@" + body
+	}
+	return "'" + body + escapeSQLStringContent(suffix) + "'"
 }
 
 func matchDownloadStreamFile(sourceFiles []string, fileName string) (string, error) {

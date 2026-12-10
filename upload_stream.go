@@ -102,8 +102,6 @@ func (sc *snowflakeConn) UploadStreamWithConfig(
 		return uploadStreamError(sc, ErrUploadStreamInvalidArg, sferrors.ErrMsgUploadStreamBadCompression)
 	}
 
-	stageName = strings.TrimSpace(stageName)
-	destFileName = strings.TrimSpace(destFileName)
 	if strings.Contains(destFileName, "/") {
 		return uploadStreamError(sc, ErrUploadStreamInvalidArg, sferrors.ErrMsgUploadStreamInvalidArg)
 	}
@@ -183,19 +181,18 @@ func uploadStreamError(sc *snowflakeConn, number int, message string) error {
 }
 
 func buildUploadStreamPutSQL(stageName, destPrefix string, overwrite bool) string {
-	stage := normalizeStageNameForRef(strings.TrimSpace(stageName))
-	prefix := strings.TrimSpace(destPrefix)
-	if prefix != "" {
-		if !strings.HasPrefix(prefix, "/") {
-			stage += "/"
+	suffix := ""
+	if strings.TrimSpace(destPrefix) != "" {
+		if !strings.HasPrefix(destPrefix, "/") {
+			suffix = "/"
 		}
-		stage += prefix
+		suffix += destPrefix
 	}
 	ow := "true"
 	if !overwrite {
 		ow = "false"
 	}
-	return "PUT " + uploadStreamDummyPutPath + " " + quoteStageRefIfNeeded(stage) + " overwrite=" + ow + " AUTO_COMPRESS=FALSE"
+	return "PUT " + uploadStreamDummyPutPath + " " + stageRefSQL(stageName, suffix) + " overwrite=" + ow + " AUTO_COMPRESS=FALSE"
 }
 
 func uploadStreamDestName(destFileName string, compress bool) string {
@@ -211,7 +208,7 @@ func uploadStreamDestName(destFileName string, compress bool) string {
 // Compression was already applied while spooling.
 func uploadStreamPresignedCommand(command, dstFileName string) string {
 	localPath := "/tmp/" + strings.TrimLeft(dstFileName, "/")
-	quoted := "'" + fileProtocol + strings.ReplaceAll(localPath, "'", "''") + "'"
+	quoted := quoteSQLStringLiteral(fileProtocol + localPath)
 	rewritten := strings.Replace(command, uploadStreamDummyPutPath, quoted, 1)
 	if !strings.Contains(strings.ToUpper(rewritten), "AUTO_COMPRESS") {
 		rewritten += " AUTO_COMPRESS=FALSE"

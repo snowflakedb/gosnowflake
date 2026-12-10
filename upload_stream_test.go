@@ -4,12 +4,15 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"database/sql/driver"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -28,6 +31,70 @@ func TestBuildUploadStreamPutSQL(t *testing.T) {
 	assertEqualF(t, buildUploadStreamPutSQL("@mystage", "data/", false), "PUT "+uploadStreamDummyPutPath+" @mystage/data/ overwrite=false AUTO_COMPRESS=FALSE")
 	quoted := buildUploadStreamPutSQL(`@"DB"."日本語".STAGE`, "dir/", true)
 	assertEqualF(t, quoted, "PUT "+uploadStreamDummyPutPath+` '@"DB"."日本語".STAGE/dir/'`+tail)
+}
+
+func TestBuildUploadStreamPutSQLEscapesBackslash(t *testing.T) {
+	head := "PUT " + uploadStreamDummyPutPath + " "
+	tail := " overwrite=true AUTO_COMPRESS=FALSE"
+	assertEqualF(t, buildUploadStreamPutSQL(`@~/run/bsdir\stream`, "", true), head+`'@~/run/bsdir\\stream'`+tail, "backslash in the stage path")
+	assertEqualF(t, buildUploadStreamPutSQL("@mystage", `dir\name`, true), head+`'@mystage/dir\\name'`+tail, "backslash in DestPrefix")
+	assertEqualF(t, buildUploadStreamPutSQL("@mystage", `it's\x`, true), head+`'@mystage/it''s\\x'`+tail, "quote and backslash together")
+	assertEqualF(t, buildUploadStreamPutSQL(`@stg/a\nb`, "", true), head+`'@stg/a\\nb'`+tail, "a raw backslash-n is not a newline")
+}
+
+func TestBuildUploadStreamPutSQLKeepsQuotedStageVerbatim(t *testing.T) {
+	head := "PUT " + uploadStreamDummyPutPath + " "
+	tail := " overwrite=true AUTO_COMPRESS=FALSE"
+	assertEqualF(t, buildUploadStreamPutSQL(`'@stg/a\nb'`, "", true), head+`'@stg/a\nb'`+tail, "a single-quoted stage reaches SQL as written")
+	assertEqualF(t, buildUploadStreamPutSQL(`'@~/run/bsdir\\stream'`, "legacy", true), head+`'@~/run/bsdir\\stream/legacy'`+tail, "an escaped backslash is not escaped twice")
+	assertEqualF(t, buildUploadStreamPutSQL(`'@stg/a\nb'`, `c\d`, true), head+`'@stg/a\nb/c\\d'`+tail, "only the raw DestPrefix is escaped")
+	assertEqualF(t, buildUploadStreamPutSQL(`'@~/it''s'`, `x'\y`, true), head+`'@~/it''s/x''\\y'`+tail, "quoted stage with a raw quote and backslash")
+	presigned := uploadStreamPresignedCommand(buildUploadStreamPutSQL(`'@stg/a\nb'`, "", true), `f\g.txt`)
+	assertEqualF(t, presigned, `PUT 'file:///tmp/f\\g.txt' '@stg/a\nb'`+tail, "presigned PUT escapes only the raw file name")
+}
+
+func TestBuildUploadStreamPutSQLKeepsNamesAsGiven(t *testing.T) {
+	head := "PUT " + uploadStreamDummyPutPath + " "
+	tail := " overwrite=true AUTO_COMPRESS=FALSE"
+	assertEqualF(t, buildUploadStreamPutSQL("@mystage", "data ", true), head+"'@mystage/data '"+tail, "trailing space in DestPrefix")
+	assertEqualF(t, buildUploadStreamPutSQL("@mystage", " data", true), head+"'@mystage/ data'"+tail, "leading space in DestPrefix")
+	assertEqualF(t, buildUploadStreamPutSQL("@mystage ", "", true), head+"'@mystage '"+tail, "trailing space in the stage")
+}
+
+func TestUploadStreamKeepsNamesAsGiven(t *testing.T) {
+	for _, name := range []string{"ws_trail.txt ", " ws_lead.txt"} {
+		var posted []string
+		sc := &snowflakeConn{
+			cfg: &Config{},
+			rest: &snowflakeRestful{
+				FuncPostQuery: func(_ context.Context, _ *snowflakeRestful, _ *url.Values, _ map[string]string, body []byte, _ time.Duration, _ UUID, _ *Config) (*execResponse, error) {
+					var req execRequest
+					assertNilF(t, json.Unmarshal(body, &req))
+					posted = append(posted, req.SQLText)
+					return &execResponse{Success: true, Data: execResponseData{
+						Command:      string(uploadCommand),
+						SrcLocations: []string{"/tmp/gosnowflake-upload-stream"},
+						StageInfo: execResponseStageInfo{
+							LocationType: "GCS",
+							Location:     "bucket/prefix",
+							PresignedURL: "https://storage.googleapis.com/bucket/prefix/other.txt?X-Goog-Signature=abc",
+						},
+					}}, nil
+				},
+			},
+		}
+		err := sc.UploadStreamWithConfig(context.Background(), `@~/run/bsdir\stream`, name, stringsReader("x"), UploadStreamConfig{
+			DestPrefix:  "legacy ",
+			Compression: CompressionNone,
+		})
+		var se *SnowflakeError
+		assertErrorsAsF(t, err, &se)
+		assertEqualF(t, se.Number, ErrFailedToUploadToStage, "the mismatched presigned URL stops the upload")
+		stage := `'@~/run/bsdir\\stream/legacy '`
+		assertEqualF(t, len(posted), 2)
+		assertEqualF(t, posted[0], "PUT "+uploadStreamDummyPutPath+" "+stage+" overwrite=true AUTO_COMPRESS=FALSE", "PUT keeps the stage and prefix as given")
+		assertEqualF(t, posted[1], "PUT 'file:///tmp/"+name+"' "+stage+" overwrite=true AUTO_COMPRESS=FALSE", "presigned PUT keeps the file name as given")
+	}
 }
 
 func TestUploadStreamDestName(t *testing.T) {
@@ -196,6 +263,8 @@ func TestUploadStreamPresignedCommand(t *testing.T) {
 	sql := buildUploadStreamPutSQL("@mystage", "", true)
 	assertEqualF(t, uploadStreamPresignedCommand(sql, "hello.txt.gz"), "PUT 'file:///tmp/hello.txt.gz' @mystage overwrite=true AUTO_COMPRESS=FALSE")
 	assertEqualF(t, uploadStreamPresignedCommand(sql, "it's.txt"), "PUT 'file:///tmp/it''s.txt' @mystage overwrite=true AUTO_COMPRESS=FALSE")
+	assertEqualF(t, uploadStreamPresignedCommand(sql, `a\b.txt`), `PUT 'file:///tmp/a\\b.txt' @mystage overwrite=true AUTO_COMPRESS=FALSE`, "backslash in the file name")
+	assertEqualF(t, uploadStreamPresignedCommand(sql, `it's\x.txt`), `PUT 'file:///tmp/it''s\\x.txt' @mystage overwrite=true AUTO_COMPRESS=FALSE`, "quote and backslash together")
 }
 
 func TestPresignedURLTargetsDest(t *testing.T) {
@@ -429,6 +498,7 @@ func gcsStatusClient(status int, onBody func([]byte)) *clientMock {
 func TestUploadStreamRenewalKeepsSkipFileTransfer(t *testing.T) {
 	presignedCalls := 0
 	var sawSkip bool
+	var renewSQL string
 	attempts := 0
 	meta := &fileMetadata{
 		srcStream:      bytes.NewBuffer([]byte("renew-me")),
@@ -456,7 +526,7 @@ func TestUploadStreamRenewalKeepsSkipFileTransfer(t *testing.T) {
 	sfa := &snowflakeFileTransferAgent{
 		ctx:               context.Background(),
 		streamUpload:      true,
-		command:           buildUploadStreamPutSQL("@mystage", "", true),
+		command:           buildUploadStreamPutSQL(`@~/bs\dir`, "", true),
 		commandType:       uploadCommand,
 		stageLocationType: gcsClient,
 		stageInfo:         meta.stageInfo,
@@ -467,8 +537,11 @@ func TestUploadStreamRenewalKeepsSkipFileTransfer(t *testing.T) {
 		sc: &snowflakeConn{
 			cfg: &Config{},
 			rest: &snowflakeRestful{
-				FuncPostQuery: func(ctx context.Context, _ *snowflakeRestful, _ *url.Values, _ map[string]string, _ []byte, _ time.Duration, _ UUID, _ *Config) (*execResponse, error) {
+				FuncPostQuery: func(ctx context.Context, _ *snowflakeRestful, _ *url.Values, _ map[string]string, body []byte, _ time.Duration, _ UUID, _ *Config) (*execResponse, error) {
 					presignedCalls++
+					var req execRequest
+					assertNilF(t, json.Unmarshal(body, &req))
+					renewSQL = req.SQLText
 					sawSkip = isSkipFileTransfer(ctx)
 					return &execResponse{Success: true, Data: execResponseData{
 						StageInfo: *meta.stageInfo,
@@ -481,6 +554,7 @@ func TestUploadStreamRenewalKeepsSkipFileTransfer(t *testing.T) {
 	assertNotNilF(t, err, "the retried upload still fails")
 	assertEqualF(t, presignedCalls, 1, "token renewal execs once")
 	assertTrueF(t, sawSkip, "token renewal keeps skip-file-transfer")
+	assertEqualF(t, renewSQL, "PUT "+uploadStreamDummyPutPath+` '@~/bs\\dir' overwrite=true AUTO_COMPRESS=FALSE`, "token renewal re-runs the escaped PUT")
 	assertTrueF(t, attempts > 1, "upload is retried after renewal")
 }
 
@@ -709,6 +783,60 @@ func TestUploadStreamUncompressedRoundTrip(t *testing.T) {
 		got, err := io.ReadAll(r)
 		assertNilF(t, err)
 		assertEqualF(t, string(got), contents)
+	})
+}
+
+// The SQL-string tests pin the escaping; this one checks where the object lands. Where a
+// backslash ends up depends on the cloud (Azure Blob stores it as "/", S3 and GCS keep it),
+// so the streamed upload is compared with a PUT statement of the same names.
+func TestUploadStreamBackslashPrefixAndSpacedNameRoundTrip(t *testing.T) {
+	runSnowflakeConnTest(t, func(sct *SCTest) {
+		root := "test_upload_stream_bs_" + randomString(10)
+		sct.Cleanup(func() {
+			_, _ = sct.sc.Exec("rm '@~/"+root+"'", nil)
+		})
+		files := map[string]string{"data.txt": "backslash prefix\n", "ws_trail.txt ": "trailing space\n"}
+		for name, contents := range files {
+			err := sct.sc.UploadStreamWithConfig(context.Background(), "@~", name, stringsReader(contents), UploadStreamConfig{
+				DestPrefix:  root + `\stream`,
+				Compression: CompressionNone,
+			})
+			assertNilF(t, err, "UploadStream "+name)
+			put := "PUT 'file:///tmp/" + escapeSQLStringContent(name) + "' '@~/" + escapeSQLStringContent(root+`\put`) + "' AUTO_COMPRESS=FALSE"
+			_, err = sct.sc.ExecContext(WithFilePutStream(context.Background(), stringsReader(contents)), put, nil)
+			assertNilF(t, err, "PUT "+name)
+		}
+
+		rows, err := sct.sc.Query("ls '@~/"+root+"'", nil)
+		assertNilF(t, err, "LIST")
+		defer func() {
+			assertNilF(t, rows.Close())
+		}()
+		var streamed, put []string
+		dest := make([]driver.Value, len(rows.Columns()))
+		for rows.Next(dest) == nil {
+			object := fmt.Sprint(dest[0])
+			sep, rest := object[len(root):len(root)+1], object[len(root)+1:]
+			if after, ok := strings.CutPrefix(rest, "put/"); ok {
+				put = append(put, root+sep+"stream/"+after)
+			} else {
+				streamed = append(streamed, object)
+			}
+		}
+		slices.Sort(streamed)
+		slices.Sort(put)
+		assertEqualE(t, len(streamed), len(files), "streamed objects", fmt.Sprint(streamed, put))
+		assertDeepEqualE(t, streamed, put, "UploadStream must store the objects where the PUT statement does")
+
+		for _, object := range streamed {
+			name := strings.TrimPrefix(object[len(root)+1:], "stream/")
+			r, err := sct.sc.DownloadStream(context.Background(), "@~/"+object[:len(object)-len(name)-1], name)
+			assertNilF(t, err, "DownloadStream "+object)
+			got, err := io.ReadAll(r)
+			assertNilF(t, err)
+			assertNilF(t, r.Close())
+			assertEqualE(t, string(got), files[name], object)
+		}
 	})
 }
 

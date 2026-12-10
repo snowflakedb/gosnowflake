@@ -15,21 +15,23 @@ import (
 	"time"
 )
 
-func TestBuildStageFileRef(t *testing.T) {
-	assertEqualF(t, buildStageFileRef("@stage", "file.csv"), "@stage/file.csv")
-	assertEqualF(t, buildStageFileRef("@stage", "/file.csv"), "@stage/file.csv")
-	assertEqualF(t, buildStageFileRef("stage", "dir/file.csv"), "@stage/dir/file.csv")
-	assertEqualF(t, buildStageFileRef("'@%\"ice cream (nice)\"'", "hello.txt"), `@%"ice cream (nice)"/hello.txt`)
+func TestBuildDownloadStreamGetSQLStageRef(t *testing.T) {
+	get := func(target string) string { return "GET " + target + " " + downloadStreamDummyGetPath }
+	assertEqualF(t, buildDownloadStreamGetSQL("@stage", "file.csv"), get("@stage/file.csv"))
+	assertEqualF(t, buildDownloadStreamGetSQL("@stage", "/file.csv"), get("@stage/file.csv"))
+	assertEqualF(t, buildDownloadStreamGetSQL("stage", "dir/file.csv"), get("@stage/dir/file.csv"))
+	assertEqualF(t, buildDownloadStreamGetSQL("snowflake_stage", "a.csv"), get("@snowflake_stage/a.csv"))
+	assertEqualF(t, buildDownloadStreamGetSQL(`'@%"ice cream (nice)"'`, "hello.txt"), get(`'@%"ice cream (nice)"/hello.txt'`))
 }
 
-func TestBuildStageFileRefEmbeddedStage(t *testing.T) {
+func TestBuildDownloadStreamGetSQLEmbeddedStageForms(t *testing.T) {
 	const ws = `snow://workspace/"USER$"."PUBLIC"."DEFAULT$"/versions/live`
-	assertEqualF(t, buildStageFileRef(ws, "dir/file.csv"), ws+"/dir/file.csv")
-	assertEqualF(t, buildStageFileRef(ws, "/file.csv"), ws+"/file.csv")
-	assertEqualF(t, buildStageFileRef("'"+ws+"'", "file.csv"), ws+"/file.csv")
-	assertEqualF(t, buildStageFileRef("$$"+ws+"$$", "file.csv"), ws+"/file.csv")
-	assertEqualF(t, buildStageFileRef("SNOW://workspace/DB.SCH.WS/versions/live", "a.csv"), "SNOW://workspace/DB.SCH.WS/versions/live/a.csv")
-	assertEqualF(t, buildStageFileRef("snowflake_stage", "a.csv"), "@snowflake_stage/a.csv")
+	get := func(target string) string { return "GET " + target + " " + downloadStreamDummyGetPath }
+	assertEqualF(t, buildDownloadStreamGetSQL(ws, "dir/file.csv"), get("'"+ws+"/dir/file.csv'"))
+	assertEqualF(t, buildDownloadStreamGetSQL(ws, "/file.csv"), get("'"+ws+"/file.csv'"))
+	assertEqualF(t, buildDownloadStreamGetSQL("'"+ws+"'", "file.csv"), get("'"+ws+"/file.csv'"))
+	assertEqualF(t, buildDownloadStreamGetSQL("$$"+ws+"$$", "file.csv"), get("'"+ws+"/file.csv'"))
+	assertEqualF(t, buildDownloadStreamGetSQL("SNOW://workspace/DB.SCH.WS/versions/live", "a.csv"), get("'SNOW://workspace/DB.SCH.WS/versions/live/a.csv'"))
 }
 
 func TestBuildDownloadStreamGetSQLEmbeddedStage(t *testing.T) {
@@ -47,11 +49,43 @@ func TestQuoteStageRefIfNeeded(t *testing.T) {
 	assertEqualF(t, quoted, `'@"DB"."日本語".STAGE'`)
 	assertTrueF(t, needsStageQuoting(`@"DQ"."自動化専用_変更禁止".SNOWPARK_TEMP_STAGE_XYZ/file.txt`))
 	assertFalseF(t, needsStageQuoting("'@already/quoted'"))
+	assertEqualF(t, quoteStageRefIfNeeded(`@~/dir\name.py`), `'@~/dir\\name.py'`)
 }
 
 func TestBuildDownloadStreamGetSQL(t *testing.T) {
 	sql := buildDownloadStreamGetSQL("@~", "data.csv")
 	assertEqualF(t, sql, "GET @~/data.csv "+downloadStreamDummyGetPath)
+}
+
+func TestBuildDownloadStreamGetSQLEscapesBackslash(t *testing.T) {
+	tail := " " + downloadStreamDummyGetPath
+	assertEqualF(t, buildDownloadStreamGetSQL(`@~/run/bsdir\stream`, "f.txt"), `GET '@~/run/bsdir\\stream/f.txt'`+tail, "backslash in a raw stage path")
+	assertEqualF(t, buildDownloadStreamGetSQL(`@stg/a\nb`, "f.txt"), `GET '@stg/a\\nb/f.txt'`+tail, "a raw backslash-n is not a newline")
+	assertEqualF(t, buildDownloadStreamGetSQL("@~/dir", `name\x.py`), `GET '@~/dir/name\\x.py'`+tail, "backslash in the file name")
+	assertEqualF(t, buildDownloadStreamGetSQL("@~", `it's\a.txt`), `GET '@~/it''s\\a.txt'`+tail, "quote and backslash together")
+	assertEqualF(t, buildDownloadStreamGetSQL(`$$@~/run/bsdir\stream$$`, "f.txt"), `GET '@~/run/bsdir\\stream/f.txt'`+tail, "a dollar-quoted stage is taken literally")
+}
+
+func TestBuildDownloadStreamGetSQLKeepsQuotedStageVerbatim(t *testing.T) {
+	tail := " " + downloadStreamDummyGetPath
+	assertEqualF(t, buildDownloadStreamGetSQL(`'@stg/a\nb'`, "f.txt"), `GET '@stg/a\nb/f.txt'`+tail, "a single-quoted stage reaches SQL as written")
+	assertEqualF(t, buildDownloadStreamGetSQL(`'@~/run/bsdir\\stream'`, "f.txt"), `GET '@~/run/bsdir\\stream/f.txt'`+tail, "an escaped backslash is not escaped twice")
+	assertEqualF(t, buildDownloadStreamGetSQL(`'@~/it\'s'`, "f.txt"), `GET '@~/it\'s/f.txt'`+tail, "a backslash-escaped quote stays as written")
+	assertEqualF(t, buildDownloadStreamGetSQL(`'stg'`, "f.txt"), "GET @stg/f.txt"+tail, "a quoted plain stage still needs no quotes")
+	assertEqualF(t, buildDownloadStreamGetSQL(`'@stg/a\nb'`, `c\d.txt`), `GET '@stg/a\nb/c\\d.txt'`+tail, "only the raw file name is escaped")
+	assertEqualF(t, buildDownloadStreamGetSQL(`'@~/it''s'`, `x'\y.txt`), `GET '@~/it''s/x''\\y.txt'`+tail, "quoted stage with a raw quote and backslash")
+}
+
+func TestIsSingleQuotedStageRefBackslash(t *testing.T) {
+	assertTrueF(t, isSingleQuotedStageRef(`'@~/it\'s'`), "a backslash-escaped quote stays inside the literal")
+	assertTrueF(t, isSingleQuotedStageRef(`'@~/a\\'`), "an escaped backslash before the closing quote")
+	assertFalseF(t, isSingleQuotedStageRef(`'@~/a\'`), "the closing quote is escaped")
+}
+
+func TestBuildDownloadStreamGetSQLKeepsNamesAsGiven(t *testing.T) {
+	tail := " " + downloadStreamDummyGetPath
+	assertEqualF(t, buildDownloadStreamGetSQL("@~", "ws_trail.txt "), `GET '@~/ws_trail.txt '`+tail)
+	assertEqualF(t, buildDownloadStreamGetSQL("@~", " ws_lead.txt"), `GET '@~/ ws_lead.txt'`+tail)
 }
 
 func TestMatchDownloadStreamFile(t *testing.T) {
