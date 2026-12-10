@@ -2,18 +2,20 @@
 
 ## Upcoming release
 
+## 2.4.1
+
 Bug fixes:
-- Fixed Arrow batch conversion of TIME columns so the column scale is applied. Values at TIME(0)–TIME(8) were treated as nanoseconds since midnight, so TIME(3) came out 10^6 too small (snowflakedb/gosnowflake#55).
-- Fixed a panic during Okta native SSO authentication when the identity provider's response contains a form whose `action` is not an absolute URL. The driver now returns the SSO URL mismatch error instead (snowflakedb/gosnowflake#58).
-- Fixed `GET` failing with `264002: cannot find executable path` when `os.Executable()` is unavailable. Relative `PUT` source paths still resolve next to the executable and now fall back to the working directory when the executable path is unavailable (snowflakedb/gosnowflake#59).
-- Fixed repeated macOS Keychain prompts for cached tokens: new entries now trust the application that created them instead of trusting no application. Existing entries keep their old access list until deleted, so remove the `snowflake_credential_cache` entries in Keychain Access once after upgrading. Applications that are not Developer ID signed are still prompted after each rebuild or upgrade, because macOS identifies them by their exact build (snowflakedb/gosnowflake#63).
-- Fixed `UploadStream` and `DownloadStream` to escape backslashes in the unquoted stage, prefix, and file names they put in SQL (a stage the caller already single-quoted is passed through as written, as in JDBC), and `UploadStream` to keep those names as given instead of trimming surrounding spaces (snowflakedb/gosnowflake#60).
+- Fixed Arrow batch conversion of TIME columns so the column scale is applied. Values at TIME(0)–TIME(8) were treated as nanoseconds since midnight, so TIME(3) came out 10^6 too small ([f7d9ff35d68d](https://github.com/snowflakedb/gosnowflake/commit/f7d9ff35d68d4bfd3158cdcb78acb995e8bb3d68)).
+- Fixed a panic during Okta native SSO authentication when the identity provider's response contains a form whose `action` is not an absolute URL. The driver now returns the SSO URL mismatch error instead ([fb8bff90b11f](https://github.com/snowflakedb/gosnowflake/commit/fb8bff90b11f9001f956d6065e9118138fd284d3)).
+- Fixed `GET` failing with `264002: cannot find executable path` when `os.Executable()` is unavailable. Relative `PUT` source paths still resolve next to the executable and now fall back to the working directory when the executable path is unavailable ([7a4a0344e30d](https://github.com/snowflakedb/gosnowflake/commit/7a4a0344e30dca53529d1cd8e91d70162562a1ad)).
+- Fixed repeated macOS Keychain prompts for cached tokens: new entries now trust the application that created them instead of trusting no application. Existing entries keep their old access list until deleted, so remove the `snowflake_credential_cache` entries in Keychain Access once after upgrading. Applications that are not Developer ID signed are still prompted after each rebuild or upgrade, because macOS identifies them by their exact build ([99bc7b584fee](https://github.com/snowflakedb/gosnowflake/commit/99bc7b584fee7329b84c8df1158eb9b6e45227d3)).
+- Fixed `UploadStream` and `DownloadStream` to escape backslashes in the unquoted stage, prefix, and file names they put in SQL (a stage the caller already single-quoted is passed through as written, as in JDBC), and `UploadStream` to keep those names as given instead of trimming surrounding spaces ([2510973f6094](https://github.com/snowflakedb/gosnowflake/commit/2510973f60940c3a7879e7199741122d76f7af96)).
 
 Internal changes:
-- Added the `SNOWFLAKE_ENABLE_LOCAL_FS_STAGE` environment variable for tests that use a `LOCAL_FS` stage. `PUT` and `GET` with a `LOCAL_FS` stage now require it to be set to `true`. S3, Azure, and GCS stages are not affected (snowflakedb/gosnowflake#66).
-- Increased the number of idle connections to satisfy parallel chunk download (snowflakedb/gosnowflake#50).
-- Reduced result chunk decompression CPU by requesting gzip explicitly and decoding it with `klauspost/compress` (snowflakedb/gosnowflake#56).
-- Bumped a few libraries to fix vulnerabilities (snowflakedb/gosnowflake#64):
+- Added the `SNOWFLAKE_ENABLE_LOCAL_FS_STAGE` environment variable for tests that use a `LOCAL_FS` stage. `PUT` and `GET` with a `LOCAL_FS` stage now require it to be set to `true`. S3, Azure, and GCS stages are not affected ([8d00f2574797](https://github.com/snowflakedb/gosnowflake/commit/8d00f25747979a685a37f25c589fac0787b16e99)).
+- Increased the number of idle connections to satisfy parallel chunk download ([8cb15c3918f7](https://github.com/snowflakedb/gosnowflake/commit/8cb15c3918f750abe9cb2eab8ca288614262676f)).
+- Reduced result chunk decompression CPU by requesting gzip explicitly and decoding it with `klauspost/compress` ([f3eb4c1fd3cf](https://github.com/snowflakedb/gosnowflake/commit/f3eb4c1fd3cf6ad5c5fab47f2e2cad09ae0809bc)).
+- Bumped a few libraries to fix vulnerabilities ([8214f412a3fd](https://github.com/snowflakedb/gosnowflake/commit/8214f412a3fde7f2d3e196f5bcc00cc54408551a)):
   - `github.com/klauspost/compress`: v1.18.0 → v1.20.2
   - `go.opentelemetry.io/otel`: v1.40.0 → v1.46.0
   - `golang.org/x/crypto`: v0.46.0 → v0.51.0
@@ -23,26 +25,26 @@ Internal changes:
 ## 2.4.0
 
 New features:
-- Added the monitoring endpoint's timing breakdown (`TotalDuration`, `GsCompileDuration`, `GsExecDuration`, `XpExecDuration`, `QueryRetryTime`, `FaultHandlingTime`) to `SnowflakeQueryStatus`, so `GetQueryStatus` callers can read them. These fields were already returned by `/monitoring/queries/{id}` but dropped while decoding the response (snowflakedb/gosnowflake@912cb8ec2a6e).
-- Added `UploadStream` / `UploadStreamWithConfig` on `SnowflakeConnection`: upload one stage object from an `io.Reader`. Gzip is the default, the destination name is a basename, and an optional prefix selects the stage directory. The payload stays in memory until 128 MiB, then spills to disk. Prefer this over `WithFilePutStream`, which still buffers the whole file (snowflakedb/gosnowflake@150d083fc10c).
-- Added the `SF_TEMPORARY_CREDENTIAL_CACHE_FILE_NAME` environment variable to override the Linux token cache file name (default `credential_cache_v2.json`) (snowflakedb/gosnowflake@fc0309a6c496).
+- Added the monitoring endpoint's timing breakdown (`TotalDuration`, `GsCompileDuration`, `GsExecDuration`, `XpExecDuration`, `QueryRetryTime`, `FaultHandlingTime`) to `SnowflakeQueryStatus`, so `GetQueryStatus` callers can read them. These fields were already returned by `/monitoring/queries/{id}` but dropped while decoding the response ([912cb8ec2a6e](https://github.com/snowflakedb/gosnowflake/commit/912cb8ec2a6e1cec789ca648ac6ac701fc977fa1)).
+- Added `UploadStream` / `UploadStreamWithConfig` on `SnowflakeConnection`: upload one stage object from an `io.Reader`. Gzip is the default, the destination name is a basename, and an optional prefix selects the stage directory. The payload stays in memory until 128 MiB, then spills to disk. Prefer this over `WithFilePutStream`, which still buffers the whole file ([150d083fc10c](https://github.com/snowflakedb/gosnowflake/commit/150d083fc10ceace82fb4a2136ba8578b94c7e9d)).
+- Added the `SF_TEMPORARY_CREDENTIAL_CACHE_FILE_NAME` environment variable to override the Linux token cache file name (default `credential_cache_v2.json`) ([fc0309a6c496](https://github.com/snowflakedb/gosnowflake/commit/fc0309a6c496bcd3a5b677e574cd6eb7109676c9)).
 
 Internal changes:
-- Upload GHA coverage reports to Dedicated Codecov (`snowflake.codecov.io`) from Jenkins snowos instead of `codecov-action` on GitHub-hosted runners, and bump golangci-lint to v2.14 for Go 1.27 (snowflakedb/gosnowflake@c05b13ef97ed).
+- Upload GHA coverage reports to Dedicated Codecov (`snowflake.codecov.io`) from Jenkins snowos instead of `codecov-action` on GitHub-hosted runners, and bump golangci-lint to v2.14 for Go 1.27 ([c05b13ef97ed](https://github.com/snowflakedb/gosnowflake/commit/c05b13ef97edfc5f90d6c18423037799216f1f4c)).
 
 Bug fixes:
-- Fixed token cache key v2 normalization to lowercase URLs and identifiers and PascalCase token types (`IdToken`, `MfaToken`, `OauthAccessToken`, `OauthRefreshToken`) so keys match the cross-driver contract. Users of MFA, external-browser SSO, and OAuth token caching re-authenticate once after upgrading (snowflakedb/gosnowflake@fc0309a6c496).
-- Changed where cached tokens are stored so they can be shared with the universal driver: macOS Keychain and Windows Credential Manager entries use service `snowflake_credential_cache`, and the Linux cache file is `credential_cache_v2.json`. Tokens in the old locations are not read (snowflakedb/gosnowflake@fc0309a6c496).
-- Fixed the Linux token cache directory lookup to read `XDG_CACHE_HOME` instead of `XDG_CACHE_DIR`, and to disable caching with a warning instead of falling back to another directory when `SF_TEMPORARY_CREDENTIAL_CACHE_DIR` is set but unusable (snowflakedb/gosnowflake@fc0309a6c496).
-- Fixed the Linux token cache lock to use `flock` on `<cache file>.lck` instead of a lock directory that was deleted after one second, and to replace a corrupt cache file on the next write instead of disabling caching (snowflakedb/gosnowflake@fc0309a6c496).
+- Fixed token cache key v2 normalization to lowercase URLs and identifiers and PascalCase token types (`IdToken`, `MfaToken`, `OauthAccessToken`, `OauthRefreshToken`) so keys match the cross-driver contract. Users of MFA, external-browser SSO, and OAuth token caching re-authenticate once after upgrading ([fc0309a6c496](https://github.com/snowflakedb/gosnowflake/commit/fc0309a6c496bcd3a5b677e574cd6eb7109676c9)).
+- Changed where cached tokens are stored so they can be shared with the universal driver: macOS Keychain and Windows Credential Manager entries use service `snowflake_credential_cache`, and the Linux cache file is `credential_cache_v2.json`. Tokens in the old locations are not read ([fc0309a6c496](https://github.com/snowflakedb/gosnowflake/commit/fc0309a6c496bcd3a5b677e574cd6eb7109676c9)).
+- Fixed the Linux token cache directory lookup to read `XDG_CACHE_HOME` instead of `XDG_CACHE_DIR`, and to disable caching with a warning instead of falling back to another directory when `SF_TEMPORARY_CREDENTIAL_CACHE_DIR` is set but unusable ([fc0309a6c496](https://github.com/snowflakedb/gosnowflake/commit/fc0309a6c496bcd3a5b677e574cd6eb7109676c9)).
+- Fixed the Linux token cache lock to use `flock` on `<cache file>.lck` instead of a lock directory that was deleted after one second, and to replace a corrupt cache file on the next write instead of disabling caching ([fc0309a6c496](https://github.com/snowflakedb/gosnowflake/commit/fc0309a6c496bcd3a5b677e574cd6eb7109676c9)).
 - Fixed `loadCore()` leaking the `gosnowflake-cgo*` temp directory on early returns (unsupported platform, statically-linked binary, or a failed `writeLibraryToFile()`) that occur before the library-write success path registers cleanup (snowflakedb/gosnowflake#1856).
-- Fixed Azure workload-identity authentication on a VM that has only a user-assigned managed identity by sending `client_id` on the IMDS token request when `WorkloadIdentityAzureClientID` or `MANAGED_IDENTITY_CLIENT_ID` is set (snowflakedb/gosnowflake@739b862f936d).
-- Avoided a process-global logger lock and per-value argument formatting while converting result cells when debug logging is off (snowflakedb/gosnowflake@62ee24639b92).
-- Demoted per-timestamp `sec`/`nsec` logging in `extractTimestamp` from INFO to DEBUG (snowflakedb/gosnowflake@62ee24639b92).
-- Fixed a panic when an ARRAY or OBJECT arrives as native Arrow. With structured types disabled, the query returns the existing structured-types error. With no field metadata, it returns an error that names the Arrow type. Previously both cases terminated the process (snowflakedb/gosnowflake@af4bbe437bb5).
-- Fixed external-browser authentication hanging when an idle connection reaches the callback listener before the real browser redirect (snowflakedb/gosnowflake@5f174118ad08).
-- Fixed Azure Git repository downloads requesting a duplicate `blobs/` prefix (snowflakedb/gosnowflake@5d3ada21b10c).
-- Fixed a data race in `WithFileGetStream` that could panic or return corrupted bytes for S3 objects downloaded in multiple parts (snowflakedb/gosnowflake@f62f4f9d9a44).
+- Fixed Azure workload-identity authentication on a VM that has only a user-assigned managed identity by sending `client_id` on the IMDS token request when `WorkloadIdentityAzureClientID` or `MANAGED_IDENTITY_CLIENT_ID` is set ([739b862f936d](https://github.com/snowflakedb/gosnowflake/commit/739b862f936d8d2f88f5d321d43d6915ec306c9b)).
+- Avoided a process-global logger lock and per-value argument formatting while converting result cells when debug logging is off ([62ee24639b92](https://github.com/snowflakedb/gosnowflake/commit/62ee24639b9220e6b2f4047a85d382976d3804c7)).
+- Demoted per-timestamp `sec`/`nsec` logging in `extractTimestamp` from INFO to DEBUG ([62ee24639b92](https://github.com/snowflakedb/gosnowflake/commit/62ee24639b9220e6b2f4047a85d382976d3804c7)).
+- Fixed a panic when an ARRAY or OBJECT arrives as native Arrow. With structured types disabled, the query returns the existing structured-types error. With no field metadata, it returns an error that names the Arrow type. Previously both cases terminated the process ([af4bbe437bb5](https://github.com/snowflakedb/gosnowflake/commit/af4bbe437bb5a766d6d377849bd5ec9e663c26ef)).
+- Fixed external-browser authentication hanging when an idle connection reaches the callback listener before the real browser redirect ([5f174118ad08](https://github.com/snowflakedb/gosnowflake/commit/5f174118ad08e2b60ba7473d8fe8894a518aa372)).
+- Fixed Azure Git repository downloads requesting a duplicate `blobs/` prefix ([5d3ada21b10c](https://github.com/snowflakedb/gosnowflake/commit/5d3ada21b10c70a458f00cddc873b6dc737b5367)).
+- Fixed a data race in `WithFileGetStream` that could panic or return corrupted bytes for S3 objects downloaded in multiple parts ([f62f4f9d9a44](https://github.com/snowflakedb/gosnowflake/commit/f62f4f9d9a44d0572c879e0fc790803deacee070)).
 
 ## 2.3.0
 
@@ -54,11 +56,11 @@ Updates:
   - `SF_DISABLE_OCSP_CHECKS=true` still disables, except under fail-closed.
 
 New features:
-- Added `WorkloadIdentityHost` config option (DSN field `workloadIdentityHost`) that overrides the STS host used by the AWS WIF flows, for endpoints the driver cannot derive from the region (such as an interface VPC endpoint). Must be an STS endpoint for the region the workload runs in (snowflakedb/gosnowflake@b1ea3911a7e2).
-- Added `DownloadStream` / `DownloadStreamWithConfig` on `SnowflakeConnection`: sequential GET of one stage object as `io.ReadCloser`, with optional gzip decompression. Prefer this over `WithFileGetStream`, which still buffers the whole file (snowflakedb/gosnowflake@bf1dad211856).
+- Added `WorkloadIdentityHost` config option (DSN field `workloadIdentityHost`) that overrides the STS host used by the AWS WIF flows, for endpoints the driver cannot derive from the region (such as an interface VPC endpoint). Must be an STS endpoint for the region the workload runs in ([b1ea3911a7e2](https://github.com/snowflakedb/gosnowflake/commit/b1ea3911a7e2753589fa499a238c29de7a466866)).
+- Added `DownloadStream` / `DownloadStreamWithConfig` on `SnowflakeConnection`: sequential GET of one stage object as `io.ReadCloser`, with optional gzip decompression. Prefer this over `WithFileGetStream`, which still buffers the whole file ([bf1dad211856](https://github.com/snowflakedb/gosnowflake/commit/bf1dad2118568a926e33db80e98137aac6d34118)).
 
 Bug fixes:
-- Hardened external-browser callback handling by checking `Origin` headers against the connected Snowflake account endpoint, accepting matching-Origin POST callbacks, and continuing to wait after unrelated or incomplete requests (snowflakedb/gosnowflake@386bbc9d8caa).
+- Hardened external-browser callback handling by checking `Origin` headers against the connected Snowflake account endpoint, accepting matching-Origin POST callbacks, and continuing to wait after unrelated or incomplete requests ([386bbc9d8caa](https://github.com/snowflakedb/gosnowflake/commit/386bbc9d8caacc05ee8b1f3cc9dc1305c51b60e4)).
 - Fixed `GetQueryStatus` treating `RESTARTED` as success by counting that status as still running (snowflakedb/gosnowflake#1842).
 - Fixed stage array bind of TIMESTAMP_LTZ/NTZ/TZ writing local wallclock with no offset, so bulk inserts disagreed with scalar bind on non-UTC hosts.
 
