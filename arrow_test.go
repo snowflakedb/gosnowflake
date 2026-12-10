@@ -900,8 +900,8 @@ func TestStreamWrapReaderClosePropagatesInnerError(t *testing.T) {
 	w := &streamWrapReader{Reader: inner, wrapped: wrapped}
 	err := w.Close()
 	assertErrIsF(t, err, expected, "should propagate inner close error")
-	// wrapped should NOT have been closed because inner errored first.
-	assertFalseE(t, wrapped.closed, "wrapped should not close if inner errors")
+	// wrapped must still be closed so the response body does not leak.
+	assertTrueE(t, wrapped.closed, "wrapped should close even if inner errors")
 }
 
 func TestArrowStreamBatchResetClosesStreamWrapReader(t *testing.T) {
