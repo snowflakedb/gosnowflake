@@ -92,7 +92,6 @@ func (sc *snowflakeConn) exec(
 	ctx context.Context,
 	query string,
 	noResult bool,
-	isInternal bool,
 	describeOnly bool,
 	bindings []driver.NamedValue) (
 	*execResponse, error) {
@@ -118,7 +117,7 @@ func (sc *snowflakeConn) exec(
 		SQLText:      query,
 		AsyncExec:    noResult,
 		Parameters:   map[string]any{},
-		IsInternal:   isInternal,
+		IsInternal:   isInternal(ctx),
 		DescribeOnly: describeOnly,
 		SequenceID:   counter,
 		QueryContext: queryContext,
@@ -191,7 +190,7 @@ func (sc *snowflakeConn) exec(
 	fileTransferChan := make(chan error, 1)
 	if isFileTransfer(query) && !isSkipFileTransfer(ctx) {
 		go func() {
-			data, err = sc.processFileTransfer(ctx, data, query, isInternal)
+			data, err = sc.processFileTransfer(ctx, data, query)
 			fileTransferChan <- err
 		}()
 
@@ -277,9 +276,8 @@ func (sc *snowflakeConn) BeginTx(
 		return nil, driver.ErrBadConn
 	}
 	isDesc := isDescribeOnly(ctx)
-	isInternal := isInternal(ctx)
 	if _, err := sc.exec(ctx, "BEGIN", false, /* noResult */
-		isInternal, isDesc, nil); err != nil {
+		isDesc, nil); err != nil {
 		return nil, err
 	}
 	return &snowflakeTx{sc, ctx}, nil
@@ -352,9 +350,8 @@ func (sc *snowflakeConn) ExecContext(
 	logger.WithContext(ctx).Debug("ExecContext:")
 	noResult := isAsyncMode(ctx)
 	isDesc := isDescribeOnly(ctx)
-	isInternal := isInternal(ctx)
 	ctx = setResultType(ctx, execResultType)
-	data, err := sc.exec(ctx, query, noResult, isInternal, isDesc, args)
+	data, err := sc.exec(ctx, query, noResult, isDesc, args)
 	if err != nil {
 		logger.WithContext(ctx).Errorf("error: %v", err)
 		if data != nil {
@@ -442,8 +439,7 @@ func (sc *snowflakeConn) queryContextInternal(
 	logger.WithContext(ctx).Debug("QueryContextInternal")
 	noResult := isAsyncMode(ctx)
 	isDesc := isDescribeOnly(ctx)
-	isInternal := isInternal(ctx)
-	data, err := sc.exec(ctx, query, noResult, isInternal, isDesc, args)
+	data, err := sc.exec(ctx, query, noResult, isDesc, args)
 	if err != nil {
 		logger.WithContext(ctx).Errorf("error: %v", err)
 		if data != nil {
@@ -509,9 +505,8 @@ func (sc *snowflakeConn) Ping(ctx context.Context) error {
 	}
 	noResult := isAsyncMode(ctx)
 	isDesc := isDescribeOnly(ctx)
-	isInternal := isInternal(ctx)
 	ctx = setResultType(ctx, execResultType)
-	_, err := sc.exec(ctx, "SELECT 1", noResult, isInternal,
+	_, err := sc.exec(ctx, "SELECT 1", noResult,
 		isDesc, []driver.NamedValue{})
 	return err
 }
@@ -568,8 +563,7 @@ func (sc *snowflakeConn) QueryArrowStream(ctx context.Context, query string, bin
 	ctx = ia.EnableArrowBatches(context.WithValue(ctx, asyncMode, false))
 	ctx = setResultType(ctx, queryResultType)
 	isDesc := isDescribeOnly(ctx)
-	isInternal := isInternal(ctx)
-	data, err := sc.exec(ctx, query, false, isInternal, isDesc, bindings)
+	data, err := sc.exec(ctx, query, false, isDesc, bindings)
 	if err != nil {
 		logger.WithContext(ctx).Errorf("error: %v", err)
 		if data != nil {

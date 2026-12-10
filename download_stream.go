@@ -44,7 +44,7 @@ func (sc *snowflakeConn) DownloadStreamWithConfig(
 
 	sql := buildDownloadStreamGetSQL(stageName, sourceFileName)
 	execCtx := withSkipFileTransfer(ctx)
-	data, err := sc.exec(execCtx, sql, false, false, false, []driver.NamedValue{})
+	data, err := sc.exec(execCtx, sql, false, false, []driver.NamedValue{})
 	if err != nil {
 		return nil, err
 	}

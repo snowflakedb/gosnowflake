@@ -106,7 +106,7 @@ func (sc *snowflakeConn) UploadStreamWithConfig(
 		return uploadStreamError(sc, ErrUploadStreamInvalidArg, sferrors.ErrMsgUploadStreamInvalidArg)
 	}
 	sql := buildUploadStreamPutSQL(stageName, config.DestPrefix, config.overwrite())
-	data, err := sc.exec(withSkipFileTransfer(ctx), sql, false, false, false, []driver.NamedValue{})
+	data, err := sc.exec(withSkipFileTransfer(ctx), sql, false, false, []driver.NamedValue{})
 	if err != nil {
 		return err
 	}

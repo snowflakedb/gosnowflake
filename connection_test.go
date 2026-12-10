@@ -97,7 +97,7 @@ func TestExecWithEmptyRequestID(t *testing.T) {
 		cfg:  &Config{},
 		rest: sr,
 	}
-	if _, err := sc.exec(ctx, "", false /* noResult */, false, /* isInternal */
+	if _, err := sc.exec(ctx, "", false, /* noResult */
 		false /* describeOnly */, nil); err != nil {
 		t.Fatalf("err: %v", err)
 	}
@@ -335,7 +335,7 @@ func TestExecWithSpecificRequestID(t *testing.T) {
 		cfg:  &Config{},
 		rest: sr,
 	}
-	if _, err := sc.exec(ctx, "", false /* noResult */, false, /* isInternal */
+	if _, err := sc.exec(ctx, "", false, /* noResult */
 		false /* describeOnly */, nil); err != nil {
 		t.Fatalf("err: %v", err)
 	}
@@ -387,7 +387,7 @@ func TestExecContextPropagationIntegrationTest(t *testing.T) {
 		rest: sr,
 	}
 
-	_, err := sc.exec(ctx, "", false /* noResult */, false, /* isInternal */
+	_, err := sc.exec(ctx, "", false, /* noResult */
 		false /* describeOnly */, nil)
 	assertNilF(t, err)
 }
@@ -410,7 +410,7 @@ func TestServiceName(t *testing.T) {
 	expectServiceName := serviceNameStub
 	for range 5 {
 		_, err := sc.exec(context.Background(), "", false, /* noResult */
-			false /* isInternal */, false /* describeOnly */, nil)
+			false /* describeOnly */, nil)
 		assertNilF(t, err)
 		if actualServiceName, ok := sc.syncParams.get(serviceName); ok {
 			if *actualServiceName != expectServiceName {
@@ -822,7 +822,7 @@ func TestExecWithServerSideError(t *testing.T) {
 		telemetry: testTelemetry,
 	}
 	_, err := sc.exec(context.Background(), "", false, /* noResult */
-		false /* isInternal */, false /* describeOnly */, nil)
+		false /* describeOnly */, nil)
 	if err == nil {
 		t.Error("expected a server side error")
 	}

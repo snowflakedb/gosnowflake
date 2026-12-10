@@ -148,8 +148,7 @@ func connectionShapeTelemetryDisabledByEnv() bool {
 func (sc *snowflakeConn) processFileTransfer(
 	ctx context.Context,
 	data *execResponse,
-	query string,
-	isInternal bool) (
+	query string) (
 	*execResponse, error) {
 	options := &SnowflakeFileTransferOptions{}
 	sfa := snowflakeFileTransferAgent{
@@ -166,7 +165,7 @@ func (sc *snowflakeConn) processFileTransfer(
 	}
 	if fs != nil {
 		sfa.sourceStream = fs
-		if isInternal {
+		if isInternal(ctx) {
 			sfa.data.AutoCompress = false
 		}
 	}

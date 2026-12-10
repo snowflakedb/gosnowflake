@@ -96,17 +96,18 @@ func (bu *bindUploader) uploadStreamInternal(
 	// for Windows queries
 	putCommand = strings.ReplaceAll(putCommand, "\\", "\\\\")
 	// prepare context for PUT command
-	ctx := WithFilePutStream(bu.ctx, inputStream)
+	ctx := WithInternal(WithFilePutStream(bu.ctx, inputStream))
 	ctx = WithFileTransferOptions(ctx, &SnowflakeFileTransferOptions{
 		compressSourceFromStream: compressData})
-	return bu.sc.exec(ctx, putCommand, false, true, false, []driver.NamedValue{})
+	return bu.sc.exec(ctx, putCommand, false, false, []driver.NamedValue{})
 }
 
 func (bu *bindUploader) createStageIfNeeded() error {
 	if bu.arrayBindStage != "" {
 		return nil
 	}
-	data, err := bu.sc.exec(bu.ctx, createTemporaryStageStmt, false, false, false, []driver.NamedValue{})
+	ctx := context.WithValue(bu.ctx, internalQuery, false)
+	data, err := bu.sc.exec(ctx, createTemporaryStageStmt, false, false, []driver.NamedValue{})
 	if err != nil {
 		newThreshold := "0"
 		bu.sc.syncParams.set(sessionArrayBindStageThreshold, &newThreshold)

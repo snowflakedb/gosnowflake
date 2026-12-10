@@ -1194,7 +1194,6 @@ func (sfa *snowflakeFileTransferAgent) renewExpiredClient() (cloudClient, error)
 		sfa.command,
 		false,
 		false,
-		false,
 		[]driver.NamedValue{})
 	if err != nil {
 		return nil, err
