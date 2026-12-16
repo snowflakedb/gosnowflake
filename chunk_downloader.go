@@ -442,7 +442,7 @@ func downloadChunkHelper(ctx context.Context, scd *snowflakeChunkDownloader, idx
 	}
 	body := newCancelableStream(ctx, resp.Body)
 	defer func() {
-		if err = body.Close(); err != nil {
+		if err = drainAndClose(body); err != nil {
 			logger.Warnf("downloadChunkHelper: closing response body %v: %v", scd.ChunkMetas[idx].URL, err)
 		}
 	}()

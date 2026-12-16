@@ -2,6 +2,10 @@
 
 ## Upcoming release
 
+Internal changes:
+-  Fixed result chunk downloads opening a new connection for each chunk. The unread end of a chunk response, such as the gzip trailer, is now drained before the body is closed, so the
+  connection can be reused (snowflakedb/gosnowflake#81).
+
 ## 2.4.1
 
 Bug fixes:
