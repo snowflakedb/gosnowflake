@@ -13,6 +13,42 @@ import (
 	sfconfig "github.com/snowflakedb/gosnowflake/v2/internal/config"
 )
 
+// Not skipped on windows: the parent path must be derived with the platform
+// separator there too.
+func TestLookupCacheDirCreatesNestedPath(t *testing.T) {
+	testRoot, err := os.MkdirTemp("", "")
+	assertNilF(t, err)
+	defer os.RemoveAll(testRoot)
+
+	env := overrideEnv("CACHE_DIR_TEST_NESTED", testRoot)
+	defer env.rollback()
+
+	// More than one segment, so the parent directory has to be created rather
+	// than already existing as the env var's own value.
+	cacheDir, err := lookupCacheDir("CACHE_DIR_TEST_NESTED", "nested", "snowflake")
+	assertNilF(t, err)
+	assertEqualE(t, cacheDir, filepath.Join(testRoot, "nested", "snowflake"))
+
+	info, err := os.Stat(cacheDir)
+	assertNilF(t, err)
+	assertTrueE(t, info.IsDir(), "the cache directory must have been created")
+}
+
+// A directory directly under the root must resolve its parent to "/".
+func TestLookupCacheDirAcceptsSingleSegmentRootPath(t *testing.T) {
+	skipOnWindows(t, "a single segment path under / is POSIX specific")
+
+	// No path segments, so cacheDir is the env var's own value and its parent is
+	// the filesystem root. "/tmp" already exists, so nothing is created here:
+	// os.MkdirAll("/") and os.Mkdir("/tmp") are both no-ops.
+	env := overrideEnv("CACHE_DIR_TEST_ROOT_CHILD", "/tmp")
+	defer env.rollback()
+
+	cacheDir, err := lookupCacheDir("CACHE_DIR_TEST_ROOT_CHILD")
+	assertNilF(t, err)
+	assertEqualE(t, cacheDir, "/tmp")
+}
+
 func TestBuildCredCacheDirPath(t *testing.T) {
 	skipOnWindows(t, "permission model is different")
 	testRoot1, err := os.MkdirTemp("", "")
