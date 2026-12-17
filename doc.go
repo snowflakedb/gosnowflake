@@ -34,6 +34,18 @@ The Go Snowflake Driver supports the following connection syntaxes (or data sour
 
 where all parameters must be escaped or use Config and DSN to construct a DSN string.
 
+The driver decides between the account identifier and hostname forms by looking at the part after "@":
+
+  - If it contains ".snowflakecomputing." (e.g. "my_account.snowflakecomputing.com"), it is used as the hostname as-is.
+  - Otherwise, if it has an explicit port, it is used as the hostname as-is.
+  - Otherwise, it is treated as an account identifier and the driver builds the hostname
+    by appending ".snowflakecomputing.com" (e.g. "my_account" becomes "my_account.snowflakecomputing.com").
+
+To connect to a hostname outside the Snowflake domain (e.g. a proxy, a custom DNS name, an IP address or localhost),
+you must include the port, even if it is the default 443, and pass the account identifier using the account parameter:
+
+	db, err := sql.Open("snowflake", "jsmith:mypassword@myproxy.example.com:443/mydb/testschema?account=my_organization-my_account")
+
 For information about account identifiers, see the Snowflake documentation
 (https://docs.snowflake.com/en/user-guide/admin-account-identifier.html).
 
