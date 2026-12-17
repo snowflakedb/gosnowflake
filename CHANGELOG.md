@@ -5,6 +5,7 @@
 Bug fixes:
 - `Ping` and `PingContext` now call the session heartbeat endpoint instead of running `SELECT 1`, so they no longer add entries to the query history (snowflakedb/gosnowflake#75).
 - Fixed OCSP fail-closed mode rejecting the connection when one verified certificate chain fails although another chain is confirmed good. On Windows, this made S3 downloads fail on the unreachable `o.ss2.us` responder, which fail-open mode also stops contacting (snowflakedb/gosnowflake#79).
+- Allow OAuth authorization code flow to use LOCAL_APPLICATION fallback (snowflakedb/gosnowflake#76).
 
 Internal changes:
 -  Fixed result chunk downloads opening a new connection for each chunk. The unread end of a chunk response, such as the gzip trailer, is now drained before the body is closed, so the
