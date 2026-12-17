@@ -99,7 +99,7 @@ The following connection parameters are supported:
     The query request gives up after the timeout length if the HTTP response is success.
 
   - cleanupTimeout: Specifies the timeout, in seconds, that bounds post-cancellation
-    cleanup — the best-effort query abort sent after a QueryContext/PingContext/ExecContext
+    cleanup — the best-effort query abort sent after a QueryContext/ExecContext
     is canceled or times out, and the session logout sent by Close. 0 (zero, the default)
     preserves the pre-existing behavior: cleanup runs synchronously on the caller's
     goroutine using a background context and is unbounded, so a canceled query can block

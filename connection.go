@@ -80,6 +80,9 @@ type snowflakeConn struct {
 	syncParams          syncParams
 	idToken             string
 	mfaToken            string
+	// sessionGone is set when the server confirmed the session cannot be recovered,
+	// so Close must not wait on network calls that need the session.
+	sessionGone atomic.Bool
 }
 
 var (
@@ -293,13 +296,19 @@ func (sc *snowflakeConn) cleanup() {
 
 func (sc *snowflakeConn) Close() (err error) {
 	logger.WithContext(sc.ctx).Info("Closing connection")
-	if err := sc.telemetry.sendBatch(); err != nil {
+	sessionGone := sc.sessionGone.Load()
+	if sessionGone {
+		logger.WithContext(sc.ctx).Info("Session is gone; skipping telemetry and session close")
+	} else if err := sc.telemetry.sendBatch(); err != nil {
 		logger.WithContext(sc.ctx).Warnf("error while sending telemetry. %v", err)
 	}
 	sc.stopHeartBeat()
 	sc.rest.HeartBeat = nil
 	defer sc.cleanup()
 
+	if sessionGone {
+		return nil
+	}
 	if sc.cfg != nil && !sc.cfg.ServerSessionKeepAlive {
 		logger.WithContext(sc.ctx).Debug("Closing session since ServerSessionKeepAlive is false")
 		// we have to strip cancellation, otherwise we can use a ctx that is cancelled or timed out
@@ -503,11 +512,12 @@ func (sc *snowflakeConn) Ping(ctx context.Context) error {
 	if sc.rest == nil {
 		return driver.ErrBadConn
 	}
-	noResult := isAsyncMode(ctx)
-	isDesc := isDescribeOnly(ctx)
-	ctx = setResultType(ctx, execResultType)
-	_, err := sc.exec(ctx, "SELECT 1", noResult,
-		isDesc, []driver.NamedValue{})
+	err := sendHeartbeat(ctx, sc.rest)
+	if isUnrecoverableSessionError(err) {
+		logger.WithContext(ctx).Infof("session cannot be recovered, discarding the connection: %v", err)
+		sc.sessionGone.Store(true)
+		return fmt.Errorf("%w: %w", driver.ErrBadConn, err)
+	}
 	return err
 }
 

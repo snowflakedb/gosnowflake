@@ -2,6 +2,9 @@
 
 ## Upcoming release
 
+Bug fixes:
+- `Ping` and `PingContext` now call the session heartbeat endpoint instead of running `SELECT 1`, so they no longer add entries to the query history (snowflakedb/gosnowflake#75).
+
 Internal changes:
 -  Fixed result chunk downloads opening a new connection for each chunk. The unread end of a chunk response, such as the gzip trailer, is now drained before the body is closed, so the
   connection can be reused (snowflakedb/gosnowflake#81).
