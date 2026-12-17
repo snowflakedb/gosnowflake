@@ -21,6 +21,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -760,13 +761,39 @@ func isValidOCSPStatus(status ocspStatusCode) bool {
 	return status == ocspStatusGood || status == ocspStatusRevoked || status == ocspStatusUnknown
 }
 
-// verifyPeerCertificate verifies all of certificate revocation status
-func (ov *ocspValidator) verifyPeerCertificate(ctx context.Context, verifiedChains [][]*x509.Certificate) (err error) {
-	for _, chain := range verifiedChains {
-		results := ov.getAllRevocationStatus(ctx, chain)
-		if r := ov.canEarlyExitForOCSP(results, chain); r != nil {
-			return r.err
+// allOCSPStatusesGood reports whether every link of a chain got a definite good status.
+func allOCSPStatusesGood(results []*ocspStatus) bool {
+	for _, r := range results {
+		if r == nil || r.code != ocspStatusGood {
+			return false
 		}
+	}
+	return true
+}
+
+// verifyPeerCertificate accepts the peer as soon as every link of one verified
+// chain is confirmed good, shortest chain first. Otherwise every chain is
+// checked and the first failure is returned; in fail-open mode an
+// inconclusive chain is not a failure.
+func (ov *ocspValidator) verifyPeerCertificate(ctx context.Context, verifiedChains [][]*x509.Certificate) (err error) {
+	chains := slices.Clone(verifiedChains)
+	slices.SortStableFunc(chains, func(a, b []*x509.Certificate) int { return len(a) - len(b) })
+	var firstFailure *ocspStatus
+	for i, chain := range chains {
+		results := ov.getAllRevocationStatus(ctx, chain)
+		if allOCSPStatusesGood(results) {
+			firstFailure = nil
+			break
+		}
+		if r := ov.canEarlyExitForOCSP(results, chain); r != nil {
+			logger.WithContext(ctx).Debugf("OCSP check failed for verified chain %d of %d (root %v): %v", i+1, len(chains), chain[len(chain)-1].Subject, r.err)
+			if firstFailure == nil {
+				firstFailure = r
+			}
+		}
+	}
+	if firstFailure != nil {
+		return firstFailure.err
 	}
 
 	ocspResponseCacheLock.Lock()

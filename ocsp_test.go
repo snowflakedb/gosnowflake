@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto"
+	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/base64"
@@ -14,8 +15,11 @@ import (
 	"math/big"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
+	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -760,6 +764,188 @@ func TestCanEarlyExitForOCSPInvalidResponseFailsClosed(t *testing.T) {
 	ovClosed := newOcspValidator(&Config{OCSPFailOpen: OCSPFailOpenFalse})
 	r = ovClosed.canEarlyExitForOCSP(results, mockVerifiedChain)
 	assertNotNilF(t, r, "fail-closed must reject the connection")
+}
+
+// TestVerifyPeerCertificateAcceptsAnyPassingChain checks that, in both OCSP
+// modes, a chain through a cross-signed root with an unreachable responder or
+// a revoked cross-certificate does not reject the peer when another chain passes.
+func TestVerifyPeerCertificateAcceptsAnyPassingChain(t *testing.T) {
+	origCacheServerEnabled, origCacheFileName := ocspCacheServerEnabled, cacheFileName
+	t.Cleanup(func() { ocspCacheServerEnabled, cacheFileName = origCacheServerEnabled, origCacheFileName })
+	ocspCacheServerEnabled = true
+	cacheFileName = filepath.Join(t.TempDir(), cacheFileBaseName)
+	// Cache server and the cross-signed root's responder; fails every request.
+	var requests atomic.Int32
+	failing := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests.Add(1)
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer failing.Close()
+
+	rootAKey, rootA := createCa(t, nil, nil, "Root A", 0)
+	interKey, inter := createCa(t, rootA, rootAKey, "Intermediate", 0)
+	_, leaf := createLeafCert(t, inter, interKey, 0)
+	rootBKey, rootB := createCa(t, nil, nil, "Root B", 0)
+	crossDER, err := x509.CreateCertificate(rand.Reader, &x509.Certificate{
+		SerialNumber:          big.NewInt(2),
+		RawSubject:            rootA.RawSubject,
+		SubjectKeyId:          rootA.SubjectKeyId,
+		NotBefore:             rootA.NotBefore,
+		NotAfter:              rootA.NotAfter,
+		IsCA:                  true,
+		BasicConstraintsValid: true,
+		KeyUsage:              x509.KeyUsageCertSign,
+		OCSPServer:            []string{failing.URL},
+	}, rootB, rootA.PublicKey, rootBKey)
+	assertNilF(t, err)
+	crossA, err := x509.ParseCertificate(crossDER)
+	assertNilF(t, err)
+
+	chainA := []*x509.Certificate{leaf, inter, rootA}
+	chainB := []*x509.Certificate{leaf, inter, crossA, rootB}
+	type cachedLink struct {
+		subject, issuer *x509.Certificate
+		issuerKey       crypto.Signer
+		status          int
+	}
+	for _, tc := range []struct {
+		name         string
+		mode         OCSPFailOpenMode
+		crossRevoked bool
+		wantAloneErr bool
+	}{
+		{"fail-closed, unreachable responder", OCSPFailOpenFalse, false, true},
+		{"fail-open, unreachable responder", OCSPFailOpenTrue, false, false},
+		{"fail-closed, revoked cross-certificate", OCSPFailOpenFalse, true, true},
+		{"fail-open, revoked cross-certificate", OCSPFailOpenTrue, true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			resetOCSPCachesForTest(t)
+			ov := newOcspValidator(&Config{OCSPFailOpen: tc.mode})
+			ov.cacheServerURL = failing.URL
+			links := []cachedLink{{leaf, inter, interKey, ocsp.Good}, {inter, rootA, rootAKey, ocsp.Good}}
+			if tc.crossRevoked {
+				links = append(links, cachedLink{crossA, rootB, rootBKey, ocsp.Revoked})
+			}
+			now := time.Now()
+			for _, l := range links {
+				resp, err := ocsp.CreateResponse(l.issuer, l.issuer, ocsp.Response{
+					Status:       l.status,
+					SerialNumber: l.subject.SerialNumber,
+					ThisUpdate:   now.Add(-time.Hour),
+					NextUpdate:   now.Add(time.Hour),
+					RevokedAt:    now.Add(-time.Hour),
+					IssuerHash:   crypto.SHA256,
+				}, l.issuerKey)
+				assertNilF(t, err)
+				_, _, key := ov.validateWithCache(l.subject, l.issuer)
+				assertNotNilF(t, key)
+				syncUpdateOcspResponseCache(func() {
+					ocspResponseCache[*key] = &certCacheValue{float64(now.UTC().Unix()), base64.StdEncoding.EncodeToString(resp)}
+				})
+			}
+			requests.Store(0)
+
+			err := ov.verifyPeerCertificate(context.Background(), [][]*x509.Certificate{chainB, chainA})
+			assertNilE(t, err, "a passing chain must accept the peer")
+			assertEqualE(t, requests.Load(), int32(0), "the shorter chain must be checked first")
+
+			err = ov.verifyPeerCertificate(context.Background(), [][]*x509.Certificate{chainB})
+			assertEqualE(t, err != nil, tc.wantAloneErr, fmt.Sprintf("error for the cross-signed chain alone: %v", err))
+			if !tc.crossRevoked {
+				assertTrueE(t, requests.Load() > 0, "the cross-signed chain alone must reach the failing responder")
+			}
+		})
+	}
+}
+
+// TestVerifyPeerCertificateChecksChainsAfterInconclusiveOne checks that, in both
+// OCSP modes, a chain whose responder cannot be reached does not decide the
+// result: the next chain is still checked, and accepts the peer if it is
+// confirmed good or rejects it if it has a revoked certificate.
+func TestVerifyPeerCertificateChecksChainsAfterInconclusiveOne(t *testing.T) {
+	origCacheServerEnabled, origCacheFileName := ocspCacheServerEnabled, cacheFileName
+	t.Cleanup(func() { ocspCacheServerEnabled, cacheFileName = origCacheServerEnabled, origCacheFileName })
+	ocspCacheServerEnabled = true
+	cacheFileName = filepath.Join(t.TempDir(), cacheFileBaseName)
+	// Cache server and the first chain's responder; fails every request.
+	var requests atomic.Int32
+	failing := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests.Add(1)
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer failing.Close()
+
+	rootAKey, rootA := createCa(t, nil, nil, "Root A", 0)
+	rootBKey, rootB := createCa(t, nil, nil, "Root B", 0)
+	interKey, inter := createCa(t, rootA, rootAKey, "Intermediate", 0)
+	_, leaf := createLeafCert(t, inter, interKey, 0)
+	// The intermediate issued by each root, with the same subject and key.
+	issueInter := func(serial int64, issuer *x509.Certificate, issuerKey crypto.Signer, ocspServer []string) *x509.Certificate {
+		der, err := x509.CreateCertificate(rand.Reader, &x509.Certificate{
+			SerialNumber:          big.NewInt(serial),
+			RawSubject:            inter.RawSubject,
+			SubjectKeyId:          inter.SubjectKeyId,
+			NotBefore:             inter.NotBefore,
+			NotAfter:              inter.NotAfter,
+			IsCA:                  true,
+			BasicConstraintsValid: true,
+			KeyUsage:              x509.KeyUsageCertSign,
+			OCSPServer:            ocspServer,
+		}, issuer, inter.PublicKey, issuerKey)
+		assertNilF(t, err)
+		c, err := x509.ParseCertificate(der)
+		assertNilF(t, err)
+		return c
+	}
+	interByA := issueInter(2, rootA, rootAKey, []string{failing.URL})
+	interByB := issueInter(3, rootB, rootBKey, nil)
+	chainA := []*x509.Certificate{leaf, interByA, rootA}
+	chainB := []*x509.Certificate{leaf, interByB, rootB}
+
+	for _, tc := range []struct {
+		name           string
+		mode           OCSPFailOpenMode
+		interByBStatus int
+		wantErr        bool
+	}{
+		{"fail-closed, good second chain", OCSPFailOpenFalse, ocsp.Good, false},
+		{"fail-closed, revoked second chain", OCSPFailOpenFalse, ocsp.Revoked, true},
+		{"fail-open, good second chain", OCSPFailOpenTrue, ocsp.Good, false},
+		{"fail-open, revoked second chain", OCSPFailOpenTrue, ocsp.Revoked, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			resetOCSPCachesForTest(t)
+			ov := newOcspValidator(&Config{OCSPFailOpen: tc.mode})
+			ov.cacheServerURL = failing.URL
+			now := time.Now()
+			for _, l := range []struct {
+				subject, issuer *x509.Certificate
+				issuerKey       crypto.Signer
+				status          int
+			}{{leaf, inter, interKey, ocsp.Good}, {interByB, rootB, rootBKey, tc.interByBStatus}} {
+				resp, err := ocsp.CreateResponse(l.issuer, l.issuer, ocsp.Response{
+					Status:       l.status,
+					SerialNumber: l.subject.SerialNumber,
+					ThisUpdate:   now.Add(-time.Hour),
+					NextUpdate:   now.Add(time.Hour),
+					RevokedAt:    now.Add(-time.Hour),
+					IssuerHash:   crypto.SHA256,
+				}, l.issuerKey)
+				assertNilF(t, err)
+				_, _, key := ov.validateWithCache(l.subject, l.issuer)
+				assertNotNilF(t, key)
+				syncUpdateOcspResponseCache(func() {
+					ocspResponseCache[*key] = &certCacheValue{float64(now.UTC().Unix()), base64.StdEncoding.EncodeToString(resp)}
+				})
+			}
+			requests.Store(0)
+
+			err := ov.verifyPeerCertificate(context.Background(), [][]*x509.Certificate{chainA, chainB})
+			assertEqualE(t, err != nil, tc.wantErr, fmt.Sprintf("error: %v", err))
+			assertTrueE(t, requests.Load() > 0, "the first chain must reach the failing responder")
+		})
+	}
 }
 
 func TestInitOCSPCacheFileCreation(t *testing.T) {
