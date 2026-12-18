@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/pkg/browser"
+	sfconfig "github.com/snowflakedb/gosnowflake/v2/internal/config"
 )
 
 const (
@@ -123,7 +124,7 @@ func getIdpURLProofKey(
 	requestMain := authRequestData{
 		ClientAppID:             clientType,
 		ClientAppVersion:        SnowflakeGoDriverVersion,
-		AccountName:             account,
+		AccountName:             sfconfig.AccountWithoutRegion(account),
 		LoginName:               user,
 		ClientEnvironment:       clientEnvironment,
 		Authenticator:           authenticator,

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	sfconfig "github.com/snowflakedb/gosnowflake/v2/internal/config"
 	"github.com/snowflakedb/gosnowflake/v2/internal/errors"
 	"html"
 	"io"
@@ -71,7 +72,7 @@ func authenticateBySAML(
 	requestMain := authRequestData{
 		ClientAppID:       clientType,
 		ClientAppVersion:  SnowflakeGoDriverVersion,
-		AccountName:       account,
+		AccountName:       sfconfig.AccountWithoutRegion(account),
 		ClientEnvironment: clientEnvironment,
 		Authenticator:     oktaURL.String(),
 	}
