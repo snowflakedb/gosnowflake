@@ -2,6 +2,9 @@
 
 ## Upcoming release
 
+New features:
+- Added `Config.DisableTelemetry`, the `disableTelemetry` DSN parameter and the `disable_telemetry` connection file key to turn off in-band telemetry on the client, as the Python and JDBC drivers allow. Telemetry stays on by default and still needs the server's `CLIENT_TELEMETRY_ENABLED`. v2.0.0 pointed users to that session parameter instead, but customer accounts cannot set it: the login request drops it, and `ALTER SESSION` rejects it with `001006 invalid parameter` (snowflakedb/gosnowflake#1865).
+
 Bug fixes:
 - `Ping` and `PingContext` now call the session heartbeat endpoint instead of running `SELECT 1`, so they no longer add entries to the query history (snowflakedb/gosnowflake#75).
 - Fixed OCSP fail-closed mode rejecting the connection when one verified certificate chain fails although another chain is confirmed good. On Windows, this made S3 downloads fail on the unreachable `o.ss2.us` responder, which fail-open mode also stops contacting (snowflakedb/gosnowflake#79).
