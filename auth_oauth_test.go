@@ -813,3 +813,11 @@ func (provider *nonInteractiveAuthorizationCodeProvider) assertResponseBodyConta
 	defer provider.mu.Unlock()
 	assertStringContainsE(provider.t, provider.responseBody, str)
 }
+
+func TestOAuthBuildScopes(t *testing.T) {
+	scopes := func(cfg Config) []string { return (&oauthClient{cfg: &cfg}).buildScopes() }
+	assertEqualE(t, len(scopes(Config{Role: "ANALYST"})), 1)
+	assertEqualE(t, scopes(Config{Role: "ANALYST"})[0], "session:role:ANALYST")
+	assertEqualE(t, len(scopes(Config{Role: "ANALYST", OauthScope: "a b"})), 2)
+	assertEqualE(t, len(scopes(Config{})), 0)
+}
