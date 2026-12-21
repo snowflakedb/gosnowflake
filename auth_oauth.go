@@ -274,6 +274,10 @@ func (oauthClient *oauthClient) buildRedirectURI(port int) string {
 
 func (oauthClient *oauthClient) buildScopes() []string {
 	if oauthClient.cfg.OauthScope == "" {
+		if oauthClient.cfg.Role == "" {
+			// no scope lets the server use the user's default role
+			return nil
+		}
 		return []string{"session:role:" + oauthClient.cfg.Role}
 	}
 	scopes := strings.Split(oauthClient.cfg.OauthScope, " ")
@@ -394,7 +398,9 @@ func (oauthClient *oauthClient) refreshToken() error {
 	body := url.Values{}
 	body.Add("grant_type", "refresh_token")
 	body.Add("refresh_token", refreshToken)
-	body.Add("scope", strings.Join(oauthClient.buildScopes(), " "))
+	if scopes := oauthClient.buildScopes(); len(scopes) > 0 {
+		body.Add("scope", strings.Join(scopes, " "))
+	}
 	req, err := http.NewRequest("POST", oauthClient.tokenURL(), strings.NewReader(body.Encode()))
 	if err != nil {
 		return err
